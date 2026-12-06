@@ -1164,7 +1164,7 @@ class BrowserRuntime implements StudioRuntime {
     }
 
     await this.catalogSnapshot(false).catch(() => null)
-    const persistedMap = (!force ? (await this.db.get('settings', 'preset-models-v1') as Record<string, any> | undefined) : undefined) || {}
+    const persistedMap = (!force ? (await this.db.get('settings', 'preset-models-v2') as Record<string, any> | undefined) : undefined) || {}
     const nextPersisted: Record<string, any> = {}
 
     const hydrated = await Promise.all(rawPresets.map(async (preset) => {
@@ -1215,7 +1215,7 @@ class BrowserRuntime implements StudioRuntime {
       }
     }))
 
-    await this.db.put('settings', nextPersisted, 'preset-models-v1').catch(() => null)
+    await this.db.put('settings', nextPersisted, 'preset-models-v2').catch(() => null)
     this.presetsCache = { fetched_at: Date.now(), items: hydrated }
     return hydrated
   }
@@ -1452,7 +1452,7 @@ class BrowserRuntime implements StudioRuntime {
     if (!raw) throw new Error('模型接口响应中没有模型数组')
     const filtered = allowedPatterns.length
       ? raw.filter((item: any) => {
-          const mid = String(typeof item === 'string' ? item : item?.id || '').trim()
+          const mid = String(typeof item === 'string' ? item : (item?.id || String(item?.name || '').replace(/^models\//i, '') || '')).trim()
           return mid && matchesAllowedModels(mid, allowedPatterns)
         })
       : raw

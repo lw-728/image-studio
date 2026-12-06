@@ -190,8 +190,12 @@ BEGIN {
     print  "        proxy_http_version 1.1;" >> conf
     print  "        proxy_set_header Connection \"\";" >> conf
     printf "        proxy_set_header Host %s;\n", p_host[j] >> conf
-    printf "        proxy_set_header Authorization \"Bearer %s\";\n", s_key >> conf
-    printf "        proxy_set_header x-goog-api-key \"%s\";\n", s_key >> conf
+    if (index(tolower(p_host[j]), "googleapis.com") > 0) {
+      printf "        proxy_set_header x-goog-api-key \"%s\";\n", s_key >> conf
+    } else {
+      printf "        proxy_set_header Authorization \"Bearer %s\";\n", s_key >> conf
+      print  "        proxy_set_header x-goog-api-key \"\";" >> conf
+    }
     print  "        proxy_set_header X-Klong-Preset \"\";" >> conf
     print  "        proxy_hide_header Set-Cookie;" >> conf
     print  "        proxy_buffering off;" >> conf

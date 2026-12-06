@@ -317,7 +317,12 @@ export function partitionModels(items: unknown[]) {
   const all_models: string[] = []
   const seen = new Set<string>()
   for (const item of items) {
-    const model = String(typeof item === 'string' ? item : (item as Record<string, unknown> | null)?.id || '').trim()
+    const rawObj = item as Record<string, unknown> | null
+    const model = String(
+      typeof item === 'string'
+        ? item
+        : (rawObj?.id || String(rawObj?.name || '').replace(/^models\//i, '') || ''),
+    ).trim()
     if (!model || seen.has(model)) continue
     const kind = classifyModelKind(model)
     if (!kind) continue
