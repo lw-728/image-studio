@@ -69,9 +69,24 @@ services:
     ports:
       - "127.0.0.1:8765:80"
     restart: unless-stopped
+    # 可选：服务端内置多组免费体验密钥（真实 sk-... 仅保留在容器内存代付，前端 F12 零泄露）
+    # environment:
+    #   KLONG_BASE_URL: "https://api.klong.lat"
+    #   KLONG_PRESET_RPM: "15"                   # 福利通道每访客 IP 每分钟 POST 请求上限
+    #   KLONG_PRESET_CONCURRENCY: "2"            # 福利通道单批生图最大并发数
+    #   KLONG_PRESET_1_NAME: "官方对话 Agent"
+    #   KLONG_PRESET_1_KEY: "sk-xxxxxx"
+    #   KLONG_PRESET_2_NAME: "官方生图 GPT-Image"
+    #   KLONG_PRESET_2_KEY: "sk-yyyyyy"
+    #   KLONG_PRESET_2_MODELS: "gpt-image-*"     # 可选：支持通配符过滤只开放指定模型
+    #   KLONG_PRESET_3_NAME: "官方视频 Muse"
+    #   KLONG_PRESET_3_KEY: "sk-zzzzzz"
+    #   KLONG_PRESET_3_MODELS: "muse-video"
 ```
 
-> 说明：纯前端/容器模式下，每位访问者填写的 API Key 均通过浏览器不可导出 Web Crypto 密钥加密保存在其个人浏览器的 IndexedDB 中，服务端不落盘任何密钥，多人同时访问天然隔离、互不可见。
+> 说明：
+> 1. **访客自有密钥零落盘隔离**：每位访问者自行添加的 API Key 通过浏览器不可导出 AES-GCM 密钥加密保存在其个人浏览器的 IndexedDB 中，多人同时访问物理隔离；且系统**自动优先调用访客自有密钥**（不限速、全并发），未覆盖的模型自动回退到内置福利通道。
+> 2. **内置福利通道零泄露代付**：通过 `KLONG_PRESET_1..20_*` 注入的内置密钥由容器内 Nginx 反向代理自动补全鉴权头并附带单 IP 速率限制与防跨站校验，前端永远拿不到明文 `sk-...`。
 
 ### 第二步：创建反向代理网站并调大超时（关键！）
 

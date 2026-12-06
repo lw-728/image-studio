@@ -34,6 +34,10 @@
               >
                 <span class="ka-status-dot" :style="{ background: conn.key_configured ? 'var(--st-ok)' : 'var(--st-warn)' }"></span>
                 <span>{{ conn.name }}</span>
+                <span
+                  v-if="conn.readonly"
+                  style="font-size: 10px; line-height: 1.2; padding: 1px 5px; border-radius: 999px; background: rgba(16, 185, 129, 0.14); color: var(--st-ok); font-weight: 600"
+                >内置</span>
               </button>
               <button
                 type="button"
@@ -43,6 +47,13 @@
               >
                 + 新增密钥
               </button>
+            </div>
+
+            <div
+              v-if="editingConnection?.readonly"
+              style="padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.22); font-size: 12px; line-height: 1.55; color: var(--st-text-2)"
+            >
+              当前为官方内置免费福利通道，真实密钥已由服务端安全托管，无需手动配置即可开箱使用。如需解锁不限速全并发或更多模型，可点击上方「<strong>+ 新增密钥</strong>」添加个人专属 API Key（系统会自动优先调用您的自有密钥）。
             </div>
 
             <div class="ka-field">
@@ -68,7 +79,7 @@
                 type="password"
                 class="ka-input"
                 :disabled="editingConnection?.readonly"
-                :placeholder="editingConnection?.key_hint ? `已保存 (${editingConnection.key_hint})，留空保持不变` : '粘贴 sk-...'"
+                :placeholder="editingConnection?.readonly ? '服务端安全托管（已隐藏真实密钥）' : editingConnection?.key_hint ? `已保存 (${editingConnection.key_hint})，留空保持不变` : '粘贴 sk-...'"
                 autocomplete="off"
                 @input="$emit('update-form', { api_key: ($event.target as HTMLInputElement).value })"
               />

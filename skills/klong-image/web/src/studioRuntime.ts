@@ -35,6 +35,25 @@ export interface StudioRuntime {
   dispose(): void
 }
 
+type ServerPresetEntry = {
+  id: string
+  name: string
+  proxy_base: string
+  display_url: string
+  allowed_models: string[]
+  max_concurrency: number
+}
+
+type HydratedPreset = ServerPresetEntry & {
+  default_model: string
+  models: string[]
+  video_models: string[]
+  chat_models: string[]
+  all_models: string[]
+  detected_groups: string[]
+  models_synced_at: string
+}
+
 type StoredConnection = {
   id: string
   name: string
@@ -46,6 +65,8 @@ type StoredConnection = {
   all_models?: string[]
   detected_groups?: string[]
   m2a_protocol?: boolean
+  is_preset?: boolean
+  max_concurrency?: number
   models_synced_at: string
   key_hint: string
   key_cipher?: ArrayBuffer
@@ -603,8 +624,48 @@ function parseBody(options: RequestInit) {
   return JSON.parse(options.body)
 }
 
+function isPresetProxyUrl(value: unknown): boolean {
+  return String(value || '').trim().startsWith('/api/preset/')
+}
+
+function authHeaders(baseUrl: unknown, apiKey: string, extra: Record<string, string> = {}): Record<string, string> {
+  if (isPresetProxyUrl(baseUrl)) {
+    return { 'X-Klong-Preset': '1', ...extra }
+  }
+  return { Authorization: `Bearer ${apiKey}`, ...extra }
+}
+
+function geminiAuthHeaders(baseUrl: unknown, apiKey: string, extra: Record<string, string> = {}): Record<string, string> {
+  if (isPresetProxyUrl(baseUrl)) {
+    return { 'X-Klong-Preset': '1', ...extra }
+  }
+  const urlStr = String(baseUrl || '').toLowerCase()
+  return {
+    'x-goog-api-key': apiKey,
+    ...(!urlStr.includes('googleapis.com') ? { Authorization: `Bearer ${apiKey}` } : {}),
+    ...extra,
+  }
+}
+
+function authCredentials(baseUrl: unknown): RequestCredentials {
+  return isPresetProxyUrl(baseUrl) ? 'same-origin' : 'omit'
+}
+
+function matchesAllowedModels(modelId: string, patterns: string[]): boolean {
+  if (!patterns.length) return true
+  const target = modelId.trim()
+  if (!target) return false
+  return patterns.some((rawPat) => {
+    const pat = String(rawPat || '').trim()
+    if (!pat) return false
+    const regexStr = '^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'
+    return new RegExp(regexStr, 'i').test(target)
+  })
+}
+
 function cleanBaseUrl(value: unknown) {
   const raw = String(value || DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
+  if (isPresetProxyUrl(raw)) return raw
   let parsed: URL
   try {
     parsed = new URL(raw)
@@ -816,6 +877,7 @@ class BrowserRuntime implements StudioRuntime {
   private db!: IDBPDatabase
   private promptLibrary?: PromptLibrary
   private catalogCache?: { base_url: string; fetched_at: number; groups: Record<string, string>; models: CatalogModelEntry[] }
+  private presetsCache?: { fetched_at: number; items: HydratedPreset[] }
   private readonly objectUrls = new Map<string, string>()
   private readonly activeJobs = new Set<string>()
   private readonly agentAborters = new Map<string, AbortController>()
@@ -903,8 +965,9 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async catalogSnapshot(force = false) {
-    const snap = await this.settingsSnapshot()
-    const baseUrl = cleanBaseUrl(snap.base_url || DEFAULT_BASE_URL)
+    const stored = await this.db.getAll('connections') as StoredConnection[]
+    const rawCandidate = stored[0]?.base_url || DEFAULT_BASE_URL
+    const baseUrl = isPresetProxyUrl(rawCandidate) ? DEFAULT_BASE_URL : cleanBaseUrl(rawCandidate)
     if (this.catalogCache && !force && this.catalogCache.base_url === baseUrl && Date.now() - this.catalogCache.fetched_at < 3600_000) {
       return { ...this.catalogCache, video_specs: BUILTIN_VIDEO_SPECS }
     }
@@ -1048,6 +1111,115 @@ class BrowserRuntime implements StudioRuntime {
     }
   }
 
+  private presetConnectionPublic(preset: HydratedPreset) {
+    return {
+      id: preset.id,
+      name: preset.name,
+      base_url: preset.display_url,
+      default_model: preset.default_model,
+      models: preset.models,
+      video_models: preset.video_models,
+      chat_models: preset.chat_models,
+      all_models: preset.all_models,
+      detected_groups: preset.detected_groups,
+      m2a_protocol: false,
+      models_synced_at: preset.models_synced_at,
+      key_configured: preset.all_models.length > 0 || true,
+      key_source: 'preset',
+      key_hint: '官方内置',
+      persistent_secret_storage: true,
+      readonly: true,
+      is_preset: true,
+      max_concurrency: preset.max_concurrency,
+    }
+  }
+
+  private async loadServerPresets(force = false): Promise<HydratedPreset[]> {
+    if (!force && this.presetsCache && Date.now() - this.presetsCache.fetched_at < 900_000) {
+      return this.presetsCache.items
+    }
+    let rawPresets: ServerPresetEntry[] = []
+    try {
+      const res = await fetch('/api/presets', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
+      if (res.ok && (res.headers.get('Content-Type') || '').toLowerCase().includes('json')) {
+        const body = await res.json()
+        if (Array.isArray(body?.presets)) {
+          rawPresets = body.presets
+            .filter((p: any) => plainRecord(p) && p.id && p.proxy_base && isPresetProxyUrl(p.proxy_base))
+            .map((p: any) => ({
+              id: String(p.id).trim(),
+              name: String(p.name || '官方福利').trim(),
+              proxy_base: String(p.proxy_base).trim().replace(/\/+$/, ''),
+              display_url: String(p.display_url || `${DEFAULT_BASE_URL} (服务端安全托管)`).trim(),
+              allowed_models: Array.isArray(p.allowed_models) ? p.allowed_models.map((m: any) => String(m || '').trim()).filter(Boolean) : [],
+              max_concurrency: Math.max(1, Math.min(8, Number(p.max_concurrency) || 2)),
+            }))
+        }
+      }
+    } catch {}
+
+    if (!rawPresets.length) {
+      this.presetsCache = { fetched_at: Date.now(), items: [] }
+      return []
+    }
+
+    await this.catalogSnapshot(false).catch(() => null)
+    const persistedMap = (!force ? (await this.db.get('settings', 'preset-models-v1') as Record<string, any> | undefined) : undefined) || {}
+    const nextPersisted: Record<string, any> = {}
+
+    const hydrated = await Promise.all(rawPresets.map(async (preset) => {
+      const sig = `${preset.id}|${preset.proxy_base}|${preset.allowed_models.join(',')}`
+      const cached = persistedMap[sig]
+      if (!force && cached && typeof cached.ts === 'number' && Date.now() - cached.ts < 900_000 && Array.isArray(cached.all_models) && cached.all_models.length) {
+        nextPersisted[sig] = cached
+        return {
+          ...preset,
+          default_model: cached.default_model || cached.models?.[0] || cached.video_models?.[0] || cached.chat_models?.[0] || DEFAULT_MODEL,
+          models: cached.models || [],
+          video_models: cached.video_models || [],
+          chat_models: cached.chat_models || [],
+          all_models: cached.all_models || [],
+          detected_groups: cached.detected_groups || [],
+          models_synced_at: cached.models_synced_at || nowIso(),
+        } as HydratedPreset
+      }
+      try {
+        const bundle = await this.fetchModelsBundle(preset.proxy_base, '__PRESET__', preset.allowed_models)
+        const syncedAt = nowIso()
+        const defModel = bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || bundle.all_models[0] || DEFAULT_MODEL
+        const snapEntry = {
+          ts: Date.now(),
+          default_model: defModel,
+          models: bundle.image_models,
+          video_models: bundle.video_models,
+          chat_models: bundle.chat_models,
+          all_models: bundle.all_models,
+          detected_groups: bundle.detected_groups,
+          models_synced_at: syncedAt,
+        }
+        nextPersisted[sig] = snapEntry
+        return { ...preset, ...snapEntry } as HydratedPreset
+      } catch {
+        const fallbackModels = preset.allowed_models.filter((m) => !m.includes('*'))
+        const bundle = partitionModels(fallbackModels)
+        return {
+          ...preset,
+          default_model: bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || DEFAULT_MODEL,
+          models: bundle.image_models,
+          video_models: bundle.video_models,
+          chat_models: bundle.chat_models,
+          all_models: bundle.all_models,
+          detected_groups: bundle.detected_groups,
+          models_synced_at: '',
+        } as HydratedPreset
+      }
+    }))
+
+    await this.db.put('settings', nextPersisted, 'preset-models-v1').catch(() => null)
+    this.presetsCache = { fetched_at: Date.now(), items: hydrated }
+    return hydrated
+  }
+
   private async setKeyringOptions(payload: Record<string, any>) {
     if ('auto_route_groups' in payload) {
       await this.db.put('settings', Boolean(payload.auto_route_groups), 'auto-route-groups')
@@ -1093,12 +1265,16 @@ class BrowserRuntime implements StudioRuntime {
       }
     }
 
-    const connections = stored.map((connection) => this.connectionPublic(connection))
+    const userConnections = stored.map((connection) => this.connectionPublic(connection))
+    const serverPresets = await this.loadServerPresets(false)
+    const presetConnections = serverPresets.map((p) => this.presetConnectionPublic(p))
+    // User's own keys always precede server presets so personal keys win priority routing
+    const connections = [...userConnections, ...presetConnections]
     let activeId = String(await this.db.get('settings', 'active-connection-id') || '')
     const savedAutoRoute = await this.db.get('settings', 'auto-route-groups')
     const autoRoute = savedAutoRoute === undefined ? true : Boolean(savedAutoRoute)
     if (!connections.some((connection) => connection.id === activeId)) {
-      activeId = connections[0]?.id || ''
+      activeId = (userConnections.find((c) => c.key_configured) || connections[0])?.id || ''
       if (activeId) await this.db.put('settings', activeId, 'active-connection-id')
     }
     const fallback = {
@@ -1148,6 +1324,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async saveConnection(connectionId: string, payload: Record<string, any>) {
+    if (connectionId.startsWith('preset-')) throw new Error('官方内置福利通道不可修改')
     const current = connectionId ? await this.db.get('connections', connectionId) as StoredConnection | undefined : undefined
     const name = String(payload.name || current?.name || '').trim()
     if (!name || name.length > 60) throw new Error('连接名称不能为空且不能超过 60 个字符')
@@ -1184,6 +1361,12 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async activateConnection(connectionId: string) {
+    if (connectionId.startsWith('preset-')) {
+      const presets = await this.loadServerPresets(false)
+      if (!presets.some((p) => p.id === connectionId)) throw new Error('内置连接不存在')
+      await this.db.put('settings', connectionId, 'active-connection-id')
+      return this.settingsSnapshot()
+    }
     const connection = await this.db.get('connections', connectionId)
     if (!connection) throw new Error('连接不存在')
     await this.db.put('settings', connectionId, 'active-connection-id')
@@ -1191,52 +1374,110 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async deleteConnection(connectionId: string) {
+    if (connectionId.startsWith('preset-')) throw new Error('官方内置福利通道不可删除')
     await this.db.delete('connections', connectionId)
     const activeId = await this.db.get('settings', 'active-connection-id')
     if (activeId === connectionId) await this.db.delete('settings', 'active-connection-id')
     return this.settingsSnapshot()
   }
 
+  private presetToStoredConnection(preset: HydratedPreset): StoredConnection {
+    return {
+      id: preset.id,
+      name: preset.name,
+      base_url: preset.proxy_base,
+      default_model: preset.default_model,
+      models: preset.models,
+      video_models: preset.video_models,
+      chat_models: preset.chat_models,
+      all_models: preset.all_models,
+      detected_groups: preset.detected_groups,
+      m2a_protocol: false,
+      is_preset: true,
+      max_concurrency: preset.max_concurrency,
+      models_synced_at: preset.models_synced_at,
+      key_hint: '官方内置',
+      created_at: '',
+    }
+  }
+
   private async resolveConnection(connectionId: unknown, targetModel = '') {
     const stored = await this.db.getAll('connections') as StoredConnection[]
+    const presets = (await this.loadServerPresets(false)).map((p) => this.presetToStoredConnection(p))
+    const userReady = stored.filter((c) => Boolean(c.key_cipher && c.key_iv))
     const savedAutoRoute = await this.db.get('settings', 'auto-route-groups')
     const autoRoute = savedAutoRoute === undefined ? true : Boolean(savedAutoRoute)
-    const requestedId = String(connectionId || await this.db.get('settings', 'active-connection-id') || '')
-    let connection = stored.find((item) => item.id === requestedId)
+    const explicitId = String(connectionId || '').trim()
+    const activeId = explicitId || String(await this.db.get('settings', 'active-connection-id') || '')
+
+    const allCandidates: StoredConnection[] = [...userReady, ...presets]
+    let connection = allCandidates.find((item) => item.id === activeId)
     const lowerTarget = targetModel.trim().toLocaleLowerCase()
     const hasModel = (c: StoredConnection) => {
       const list = [...(c.all_models || []), ...(c.models || []), ...(c.video_models || []), ...(c.chat_models || [])]
       return list.some((m) => m.toLocaleLowerCase() === lowerTarget)
     }
-    if (autoRoute && lowerTarget) {
+    if (lowerTarget) {
+      // If user did NOT force a specific connection (or autoRoute is on and current lacks targetModel),
+      // always prefer user's own personal key first, then fall back to built-in server presets.
       const synced = Boolean(connection && ((connection.all_models && connection.all_models.length) || connection.models.length))
-      if (!connection || (synced && !hasModel(connection))) {
-        const matched = stored.find((c) => Boolean(c.key_cipher && c.key_iv) && hasModel(c))
+      if (!explicitId && connection?.is_preset) {
+        const personalMatch = userReady.find((c) => hasModel(c))
+        if (personalMatch) connection = personalMatch
+      }
+      if (autoRoute && (!connection || (synced && !hasModel(connection)))) {
+        const matched = userReady.find((c) => hasModel(c)) || presets.find((c) => hasModel(c))
         if (matched) connection = matched
       }
     }
-    if (!connection) connection = stored.find((c) => Boolean(c.key_cipher && c.key_iv))
+    if (!connection) connection = userReady[0] || presets[0]
     if (!connection) throw new Error('请先配置一个有效连接')
+    if (connection.is_preset) {
+      return { connection, apiKey: '__PRESET__' }
+    }
     const apiKey = await this.decryptKey(connection)
     if (!apiKey) throw new Error('当前连接没有可用的 API Key')
     return { connection, apiKey }
   }
 
-  private async fetchModelsBundle(baseUrl: string, apiKey: string) {
+  private async fetchModelsBundle(baseUrl: string, apiKey: string, allowedPatterns: string[] = []) {
     await this.catalogSnapshot(false)
     const response = await fetch(apiUrl(baseUrl, '/v1/models'), {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
-      credentials: 'omit',
+      headers: authHeaders(baseUrl, apiKey, { Accept: 'application/json' }),
+      credentials: authCredentials(baseUrl),
     })
     if (!response.ok) throw await responseError(response)
     const data = await response.json()
     const raw = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : null
     if (!raw) throw new Error('模型接口响应中没有模型数组')
-    return partitionModels(raw)
+    const filtered = allowedPatterns.length
+      ? raw.filter((item: any) => {
+          const mid = String(typeof item === 'string' ? item : item?.id || '').trim()
+          return mid && matchesAllowedModels(mid, allowedPatterns)
+        })
+      : raw
+    return partitionModels(filtered)
   }
 
   private async testConnection(payload: Record<string, any>) {
-    const current = payload.connection_id ? await this.db.get('connections', String(payload.connection_id)) as StoredConnection | undefined : undefined
+    const connId = String(payload.connection_id || '').trim()
+    if (connId.startsWith('preset-')) {
+      const presets = await this.loadServerPresets(true)
+      const hit = presets.find((p) => p.id === connId)
+      if (!hit) throw new Error('内置福利通道不存在')
+      return {
+        ok: true,
+        models: hit.models,
+        video_models: hit.video_models,
+        chat_models: hit.chat_models,
+        all_models: hit.all_models,
+        detected_groups: hit.detected_groups,
+        model_count: hit.models.length,
+        total_model_count: hit.all_models.length,
+        settings: await this.settingsSnapshot(),
+      }
+    }
+    const current = connId ? await this.db.get('connections', connId) as StoredConnection | undefined : undefined
     const key = String(payload.api_key || '').trim() || (current ? await this.decryptKey(current) : '')
     if (!key) throw new Error('请填写 API Key')
     const bundle = await this.fetchModelsBundle(String(payload.base_url || current?.base_url || DEFAULT_BASE_URL), key)
@@ -1587,12 +1828,14 @@ class BrowserRuntime implements StudioRuntime {
 
     const prompt = String(payload.prompt || '').trim()
     if (!prompt || prompt.length > 100_000) throw new Error('提示词不能为空且不能超过 100,000 个字符')
-    const count = Number(payload.count || 1)
-    const concurrency = Number(payload.concurrency || 1)
-    if (!Number.isInteger(count) || count < 1 || count > 100 || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > count) {
+    const { connection } = await this.resolveConnection(payload.connection_id, model)
+    const rawCount = Number(payload.count || 1)
+    const rawConcurrency = Number(payload.concurrency || 1)
+    if (!Number.isInteger(rawCount) || rawCount < 1 || rawCount > 100 || !Number.isInteger(rawConcurrency) || rawConcurrency < 1 || rawConcurrency > rawCount) {
       throw new Error('生成数量必须为 1-100，并发数必须在 1 和生成数量之间')
     }
-    const { connection } = await this.resolveConnection(payload.connection_id, model)
+    const count = connection.is_preset ? Math.min(rawCount, 4) : rawCount
+    const concurrency = connection.is_preset ? Math.min(rawConcurrency, count, connection.max_concurrency || 2) : Math.min(rawConcurrency, count)
     const m2a = payload.protocol === 'm2a' || Boolean(connection.m2a_protocol)
     const modelProtocol = m2a ? 'm2a' : imageModelProtocol(model)
     if (!modelProtocol) throw new Error(`${model} 不是可识别的图片模型`)
@@ -1734,7 +1977,7 @@ class BrowserRuntime implements StudioRuntime {
         : job.resolution
       const submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
         method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           model: job.model,
           ...(job.prompt ? { prompt: job.prompt } : {}),
@@ -1752,7 +1995,7 @@ class BrowserRuntime implements StudioRuntime {
                 ? { input_reference: refs[0] }
                 : (refs.length ? { reference_images: refs } : {}))),
         }),
-        credentials: 'omit',
+          ...(isPresetProxyUrl(connection.base_url) ? { credentials: 'same-origin' as RequestCredentials } : { credentials: 'omit' as RequestCredentials }),
       })
       if (!submitRes.ok) throw await responseError(submitRes)
       let state = await submitRes.json()
@@ -1772,8 +2015,8 @@ class BrowserRuntime implements StudioRuntime {
         await new Promise((r) => window.setTimeout(r, 4000))
         try {
           const pollRes = await fetch(apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}`), {
-            headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
-            credentials: 'omit',
+            headers: authHeaders(connection.base_url, apiKey, { Accept: 'application/json' }),
+            credentials: authCredentials(connection.base_url),
           })
           if (!pollRes.ok) {
             if (pollRes.status === 429 || pollRes.status >= 500) {
@@ -1800,17 +2043,26 @@ class BrowserRuntime implements StudioRuntime {
 
       const directUrl = httpUrl(state?.video_url || state?.url || state?.output?.video_url || state?.data?.[0]?.url)
       const contentEndpoint = apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}/content`)
+      const presetMode = isPresetProxyUrl(connection.base_url)
       let baseHost = ''
       let directHost = ''
-      try { baseHost = new URL(connection.base_url).host.toLowerCase() } catch {}
+      try { if (!presetMode) baseHost = new URL(connection.base_url).host.toLowerCase() } catch {}
       try { if (directUrl) directHost = new URL(directUrl).host.toLowerCase() } catch {}
       const directNeedsAuth = Boolean(directUrl && ((baseHost && directHost === baseHost) || directUrl.includes('/v1/videos/')))
-      let dlRes = await fetch(
-        directUrl || contentEndpoint,
-        { headers: (!directUrl || directNeedsAuth) ? { Authorization: `Bearer ${apiKey}` } : {}, credentials: 'omit' },
-      )
-      if (!dlRes.ok && directUrl && directUrl !== contentEndpoint) {
-        dlRes = await fetch(contentEndpoint, { headers: { Authorization: `Bearer ${apiKey}` }, credentials: 'omit' })
+      let dlRes: Response
+      if (presetMode && (!directUrl || directNeedsAuth)) {
+        dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: 'same-origin' })
+      } else {
+        dlRes = await fetch(
+          directUrl || contentEndpoint,
+          {
+            headers: (!directUrl || directNeedsAuth) ? authHeaders(connection.base_url, apiKey) : {},
+            credentials: (!directUrl || directNeedsAuth) ? authCredentials(connection.base_url) : 'omit',
+          },
+        )
+        if (!dlRes.ok && directUrl && directUrl !== contentEndpoint) {
+          dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: authCredentials(connection.base_url) })
+        }
       }
       if (!dlRes.ok) throw await responseError(dlRes)
       const blob = await dlRes.blob()
@@ -2031,8 +2283,7 @@ class BrowserRuntime implements StudioRuntime {
         if (delivery === 'url') generationConfig.responseModalities = ['TEXT']
         else if (delivery === 'b64') generationConfig.responseModalities = ['IMAGE']
         if (Object.keys(imageConfig).length) generationConfig.imageConfig = imageConfig
-        const headers: Record<string, string> = { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }
-        if (!connection.base_url.toLowerCase().includes('googleapis.com')) headers.Authorization = `Bearer ${apiKey}`
+        const headers = geminiAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' })
         const response = await fetch(apiUrl(connection.base_url, `/v1beta/models/${encodeURIComponent(job.model)}:generateContent`), {
           method: 'POST',
           headers,
@@ -2041,7 +2292,7 @@ class BrowserRuntime implements StudioRuntime {
             ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
             ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
           }),
-          credentials: 'omit',
+          credentials: authCredentials(connection.base_url),
           signal: controller.signal,
         })
         if (!response.ok) throw await this.generationError(response)
@@ -2067,7 +2318,7 @@ class BrowserRuntime implements StudioRuntime {
       if (protocol === 'm2a') {
         response = await fetch(apiUrl(connection.base_url, '/v1/images/generations'), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${apiKey}`, 'X-Media2API-Protocol': 'MEDIA2API', 'Content-Type': 'application/json' },
+          headers: authHeaders(connection.base_url, apiKey, { 'X-Media2API-Protocol': 'MEDIA2API', 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             model: job.model,
             prompt: job.prompt,
@@ -2080,7 +2331,7 @@ class BrowserRuntime implements StudioRuntime {
             ...(delivery === 'url' ? { response_format: 'url' } : delivery === 'b64' ? { response_format: 'b64_json' } : {}),
             ...(inputImages.length ? { reference_images: inputImages } : {}),
           }),
-          credentials: 'omit',
+          credentials: authCredentials(connection.base_url),
           signal: controller.signal,
         })
       } else if (inputImageBlobs.length) {
@@ -2114,12 +2365,12 @@ class BrowserRuntime implements StudioRuntime {
           body.append('mask', maskBlob, 'mask.png')
         }
         response = await fetch(apiUrl(connection.base_url, '/v1/images/edits'), {
-          method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body, credentials: 'omit', signal: controller.signal,
+          method: 'POST', headers: authHeaders(connection.base_url, apiKey), body, credentials: authCredentials(connection.base_url), signal: controller.signal,
         })
       } else {
         response = await fetch(apiUrl(connection.base_url, '/v1/images/generations'), {
           method: 'POST',
-          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             model: job.model,
             prompt: job.prompt,
@@ -2134,7 +2385,7 @@ class BrowserRuntime implements StudioRuntime {
             } : {}),
             ...(delivery === 'url' ? { response_format: 'url' } : delivery === 'b64' ? { response_format: 'b64_json' } : {}),
           }),
-          credentials: 'omit',
+          credentials: authCredentials(connection.base_url),
           signal: controller.signal,
         })
       }
@@ -2622,20 +2873,22 @@ class BrowserRuntime implements StudioRuntime {
         const stepTimer = window.setTimeout(() => stepTimeoutCtrl.abort(), 110_000)
         let res: Response
         try {
+          const chatHeaders = authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' })
+          const chatCreds = authCredentials(connection.base_url)
           res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
             method: 'POST',
-            headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
+            headers: chatHeaders,
             body: JSON.stringify(reqBody),
-            credentials: 'omit',
+            credentials: chatCreds,
             signal: stepTimeoutCtrl.signal,
           })
           if (!res.ok && reqBody.reasoning_effort && [400, 422].includes(res.status)) {
             delete reqBody.reasoning_effort
             res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
               method: 'POST',
-              headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
+              headers: chatHeaders,
               body: JSON.stringify(reqBody),
-              credentials: 'omit',
+              credentials: chatCreds,
               signal: stepTimeoutCtrl.signal,
             })
           }

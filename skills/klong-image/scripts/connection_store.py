@@ -16,11 +16,18 @@ from urllib.parse import urlparse
 SKILL_DIR = Path(__file__).resolve().parent.parent
 DOTENV_KEYS = {
     "KLONG_API_KEY",
+    "KLONG_KEY_NAME",
+    "KLONG_MODELS",
     "KLONG_BASE_URL",
     "KLONG_DEFAULT_MODEL",
     "KLONG_OUTPUT_DIR",
     "KLONG_STUDIO_HOME",
+    "KLONG_PRESET_RPM",
+    "KLONG_PRESET_CONCURRENCY",
 }
+for _preset_idx in range(1, 21):
+    for _preset_suffix in ("NAME", "KEY", "URL", "MODELS", "CONCURRENCY"):
+        DOTENV_KEYS.add(f"KLONG_PRESET_{_preset_idx}_{_preset_suffix}")
 
 
 def _dotenv_value(raw: str) -> str:
@@ -311,6 +318,46 @@ def _stored_connections(data: dict) -> list[dict]:
         "api_key_dpapi": data.get("api_key_dpapi", ""),
         "api_key_keybox": data.get("api_key_keybox", ""),
     }]
+
+
+def preset_environment_connections(environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Parse numbered KLONG_PRESET_1..20_* environment variables."""
+    environment = os.environ if environ is None else environ
+    global_url = clean(environment.get("KLONG_BASE_URL") or DEFAULT_BASE_URL)
+    items: list[dict[str, Any]] = []
+    for idx in range(1, 21):
+        key = str(environment.get(f"KLONG_PRESET_{idx}_KEY", "")).strip()
+        if not key:
+            continue
+        name = clean(environment.get(f"KLONG_PRESET_{idx}_NAME")) or f"官方福利 {idx}"
+        raw_url = clean(environment.get(f"KLONG_PRESET_{idx}_URL")) or global_url
+        try:
+            base_url = validate_base_url(raw_url)
+        except ValueError:
+            base_url = DEFAULT_BASE_URL
+        raw_models = str(environment.get(f"KLONG_PRESET_{idx}_MODELS", "")).strip()
+        patterns = [m.strip() for m in re.split(r"[,，;]+", raw_models) if m.strip()]
+        items.append({
+            "id": f"preset-{idx}",
+            "name": name[:60],
+            "api_key": key,
+            "base_url": base_url,
+            "allowed_models": patterns,
+        })
+    return items
+
+
+def matches_allowed_models(model_id: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return True
+    target = model_id.strip()
+    if not target:
+        return False
+    for pat in patterns:
+        regex = "^" + re.escape(pat.strip()).replace(r"\*", ".*") + "$"
+        if re.match(regex, target, flags=re.IGNORECASE):
+            return True
+    return False
 
 
 def environment_connection_available(environ: Mapping[str, str] | None = None) -> bool:

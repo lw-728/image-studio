@@ -40,7 +40,9 @@ from connection_store import (
     SETTINGS_PATH,
     active_connection_id,
     environment_connection_available,
+    matches_allowed_models,
     persistent_storage_supported,
+    preset_environment_connections,
     protect_local_secret,
     resolve_output_directory,
     unprotect_local_secret,
@@ -1159,6 +1161,36 @@ class Settings:
     def _environment_available(self) -> bool:
         return environment_connection_available()
 
+    def _preset_env_connections(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for p in preset_environment_connections():
+            pid = p["id"]
+            p_cache = self.data.get(f"preset_cache_{pid}") if isinstance(self.data.get(f"preset_cache_{pid}"), dict) else {}
+            patterns = p["allowed_models"]
+            models = [m for m in self._models(p_cache.get("models", [])) if matches_allowed_models(m, patterns)]
+            v_models = [m for m in self._models(p_cache.get("video_models", [])) if matches_allowed_models(m, patterns)]
+            c_models = [m for m in self._models(p_cache.get("chat_models", [])) if matches_allowed_models(m, patterns)]
+            a_models = [m for m in self._models(p_cache.get("all_models", [])) if matches_allowed_models(m, patterns)]
+            out.append({
+                "id": pid,
+                "name": p["name"],
+                "base_url": p["base_url"],
+                "default_model": (models[0] if models else v_models[0] if v_models else c_models[0] if c_models else DEFAULT_MODEL)[:120],
+                "models": models,
+                "video_models": v_models,
+                "chat_models": c_models,
+                "all_models": a_models,
+                "detected_groups": self._models(p_cache.get("detected_groups", []), 20),
+                "m2a_protocol": False,
+                "models_synced_at": clean(p_cache.get("models_synced_at")),
+                "key_configured": True,
+                "key_source": "preset",
+                "key_hint": "官方内置",
+                "persistent_secret_storage": True,
+                "readonly": True,
+            })
+        return out
+
     def _environment_connection(self) -> dict[str, Any] | None:
         if not self._environment_available():
             return None
@@ -1233,12 +1265,13 @@ class Settings:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
-            connections = []
-            environment = self._environment_connection()
-            if environment:
-                connections.append(environment)
-            connections.extend(self._stored_snapshot(item) for item in self._stored_connections())
+            user_conns = [self._stored_snapshot(item) for item in self._stored_connections()]
+            preset_conns = self._preset_env_connections()
+            environment = self._environment_connection() if not preset_conns else None
+            connections = [*user_conns, *([environment] if environment else []), *preset_conns]
             active_id = self._active_connection_id()
+            if not any(item["id"] == active_id for item in connections):
+                active_id = next((c["id"] for c in connections if c.get("key_configured")), connections[0]["id"] if connections else "")
             active = next((item for item in connections if item["id"] == active_id), None)
             auto_route = self.data.get("auto_route_groups", True) is not False
 
@@ -1387,8 +1420,8 @@ class Settings:
 
     def update(self, connection_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         connection_id = self._connection_id(connection_id)
-        if connection_id == self.ENVIRONMENT_ID:
-            raise ValueError("环境变量连接为只读配置")
+        if connection_id == self.ENVIRONMENT_ID or connection_id.startswith("preset-"):
+            raise ValueError("内置环境变量连接为只读配置")
         with self.lock:
             connection = self._stored_connection(connection_id)
             if not connection:
@@ -1408,6 +1441,9 @@ class Settings:
         if connection_id == self.ENVIRONMENT_ID:
             if not self._environment_available():
                 raise ValueError("环境变量连接当前不可用")
+        elif connection_id.startswith("preset-"):
+            if not any(p["id"] == connection_id for p in preset_environment_connections()):
+                raise ValueError("内置福利连接不存在")
         elif not self._stored_connection(connection_id):
             raise ValueError("连接配置不存在")
         with self.lock:
@@ -1417,8 +1453,8 @@ class Settings:
 
     def delete(self, connection_id: str) -> dict[str, Any]:
         connection_id = self._connection_id(connection_id)
-        if connection_id == self.ENVIRONMENT_ID:
-            raise ValueError("环境变量连接不能删除")
+        if connection_id == self.ENVIRONMENT_ID or connection_id.startswith("preset-"):
+            raise ValueError("内置环境变量连接不能删除")
         with self.lock:
             connections = self._stored_connections()
             if not any(clean(item.get("id")) == connection_id for item in connections):
@@ -1475,6 +1511,9 @@ class Settings:
         cid = chosen_snapshot["id"]
         if cid == self.ENVIRONMENT_ID:
             api_key = os.environ.get("KLONG_API_KEY", "").strip()
+        elif cid.startswith("preset-"):
+            p_hit = next((p for p in preset_environment_connections() if p["id"] == cid), None)
+            api_key = str(p_hit["api_key"]) if p_hit else ""
         else:
             stored = self._stored_connection(self._connection_id(cid))
             api_key = self._stored_api_key(stored) if stored else ""
@@ -1561,6 +1600,16 @@ class Settings:
                 self.data["environment_all_models"] = all_models
                 self.data["environment_detected_groups"] = detected_groups
                 self.data["environment_models_synced_at"] = now
+                self.persist()
+            elif connection_id.startswith("preset-"):
+                self.data[f"preset_cache_{connection_id}"] = {
+                    "models": image_models,
+                    "video_models": video_models,
+                    "chat_models": chat_models,
+                    "all_models": all_models,
+                    "detected_groups": detected_groups,
+                    "models_synced_at": now,
+                }
                 self.persist()
             elif connection_id:
                 connection = self._stored_connection(connection_id)

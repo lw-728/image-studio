@@ -101,8 +101,8 @@
           @click="openSettings('connections')"
         >
           <span class="ka-status-dot"></span>
-          <span class="ka-keyring-text-desktop">{{ !hasAnyReadyKey ? '配置密钥' : (readyGroupCount > 1 ? `${readyGroupCount} 组密钥` : activeConnectionLabel) }}</span>
-          <span class="ka-keyring-text-mobile">{{ !hasAnyReadyKey ? '配密钥' : (readyGroupCount > 1 ? `${readyGroupCount} 组` : '已就绪') }}</span>
+          <span class="ka-keyring-text-desktop">{{ !hasAnyReadyKey ? '配置密钥' : onlyPresetKeys ? `官方福利 (${readyGroupCount}组)` : (readyGroupCount > 1 ? `${readyGroupCount} 组密钥` : activeConnectionLabel) }}</span>
+          <span class="ka-keyring-text-mobile">{{ !hasAnyReadyKey ? '配密钥' : onlyPresetKeys ? '福利通道' : (readyGroupCount > 1 ? `${readyGroupCount} 组` : '已就绪') }}</span>
         </button>
       </div>
     </header>
@@ -2480,6 +2480,10 @@ const pollingJobIds = new Set<string>()
 const connections = computed<ConnectionProfile[]>(() => settingsStatus.connections || [])
 const readyGroupCount = computed(() => connections.value.filter((c) => c.key_configured).length)
 const hasAnyReadyKey = computed(() => readyGroupCount.value > 0)
+const onlyPresetKeys = computed(() => {
+  const ready = connections.value.filter((c) => c.key_configured)
+  return ready.length > 0 && ready.every((c) => c.readonly)
+})
 const activeConnection = computed<ConnectionProfile | null>(() => (
   connections.value.find((item) => item.id === settingsStatus.active_connection_id)
   || settingsStatus.active_connection
@@ -3805,7 +3809,7 @@ function syncSelectedModels() {
       form.connection_id = exactHit.groupId || form.connection_id
       form.model = exactHit.label
     } else {
-      const preferredOrder = ['gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
+      const preferredOrder = ['gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
       const picked = preferredOrder.map((m) => imgOpts.find((o) => o.label === m)).find(Boolean) || imgOpts[0]
       form.connection_id = picked.groupId || ''
       form.model = picked.label
@@ -3941,6 +3945,7 @@ async function testConnection() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...connectionForm, connection_id: editingConnectionId.value }),
     })
+    if (result.settings) applySettings(result.settings)
     testedModels.value = Array.from(new Set((result.models || []).map(String).filter(Boolean)))
     testedVideoModels.value = Array.from(new Set((result.video_models || []).map(String).filter(Boolean)))
     testedChatModels.value = Array.from(new Set((result.chat_models || []).map(String).filter(Boolean)))
@@ -3972,7 +3977,8 @@ async function saveConnection() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...connectionForm, connection_id: editingConnectionId.value }),
       })
-      testedModels.value = Array.from(new Set((result.models || []).map(String).filter(Boolean)))
+      if (result.settings) applySettings(result.settings)
+    testedModels.value = Array.from(new Set((result.models || []).map(String).filter(Boolean)))
       testedVideoModels.value = Array.from(new Set((result.video_models || []).map(String).filter(Boolean)))
       testedChatModels.value = Array.from(new Set((result.chat_models || []).map(String).filter(Boolean)))
       testedAllModels.value = Array.from(new Set((result.all_models || result.models || []).map(String).filter(Boolean)))
@@ -3993,9 +3999,10 @@ async function saveConnection() {
       return `${base} ${seq}`
     })()
 
+    const personalCount = connections.value.filter((c) => !c.readonly).length
     const finalName = connectionForm.name.trim()
       || autoGroupName
-      || (connections.value.length ? `密钥 ${connections.value.length + 1}` : '默认密钥')
+      || (personalCount ? `密钥 ${personalCount + 1}` : '默认密钥')
     const finalDefaultModel = testedModels.value[0]
       || testedVideoModels.value[0]
       || testedChatModels.value[0]
