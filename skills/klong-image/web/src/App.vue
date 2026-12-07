@@ -727,15 +727,34 @@
                 v-model="form.prompt"
                 class="ka-textarea"
                 placeholder="描述画面主体、构图、光线与材质，支持拖入或粘贴参考图… (Cmd/Ctrl + Enter 生成)"
-                @keydown.meta.enter.prevent="!submitting && (form.prompt.trim() || inputImages.length) && createJob()"
-                @keydown.ctrl.enter.prevent="!submitting && (form.prompt.trim() || inputImages.length) && createJob()"
+                @keydown.meta.enter.prevent="!isImageBusy && (form.prompt.trim() || inputImages.length) && createJob()"
+                @keydown.ctrl.enter.prevent="!isImageBusy && (form.prompt.trim() || inputImages.length) && createJob()"
               ></textarea>
             </div>
 
             <div class="ka-field">
               <div class="ka-label">
                 <span>参考图片</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">{{ inputImages.length ? `${inputImages.length}/16` : '可选' }}</small>
+                <div style="display: inline-flex; align-items: center; gap: 10px">
+                  <button
+                    v-if="boardImageAssets.length"
+                    type="button"
+                    class="ka-link"
+                    @click="imageAssetPickerOpen = !imageAssetPickerOpen"
+                  >
+                    {{ imageAssetPickerOpen ? '收起选图' : '作品选图' }}
+                  </button>
+                  <button
+                    v-if="inputImages.length"
+                    type="button"
+                    class="ka-link"
+                    style="color: var(--st-text-3)"
+                    @click="clearInputImages"
+                  >
+                    清空
+                  </button>
+                  <small style="font-weight: 400; color: var(--st-text-3)">{{ inputImages.length ? `${inputImages.length}/16` : '可选' }}</small>
+                </div>
               </div>
               <input ref="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple style="display: none" @change="onImageFilePick" />
               <div
@@ -749,8 +768,21 @@
                     <Icon icon="lucide:x" width="10" height="10" />
                   </button>
                 </div>
-                <button type="button" class="ka-ref-dash" title="上传或拖入参考图" @click="imageFileInput?.click()">
+                <button v-if="inputImages.length < MAX_INPUT_IMAGES" type="button" class="ka-ref-dash" title="上传或拖入参考图" @click="imageFileInput?.click()">
                   <Icon icon="lucide:plus" width="17" height="17" />
+                </button>
+              </div>
+              <div v-if="imageAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
+                <button
+                  v-for="img in boardImageAssets.slice(0, 12)"
+                  :key="img.id"
+                  type="button"
+                  class="ka-ref-tile"
+                  style="width: 46px; height: 46px; cursor: pointer"
+                  :title="`追加「${img.name}」为参考图`"
+                  @click="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
+                >
+                  <img :src="img.url" alt="" />
                 </button>
               </div>
             </div>
@@ -937,11 +969,11 @@
             <button
               type="button"
               class="ka-btn primary ka-submit-cta"
-              :disabled="submitting || (!form.prompt.trim() && !inputImages.length)"
+              :disabled="isImageBusy || (!form.prompt.trim() && !inputImages.length)"
               @click="createJob"
             >
-              <Icon v-if="submitting" icon="lucide:loader-circle" class="spin" width="15" height="15" />
-              <span>{{ submitting ? `生成中 (${elapsed}s)` : '立即生成' }}</span>
+              <Icon v-if="isImageBusy" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+              <span>{{ isImageBusy ? `生成中 (${elapsed}s)` : '立即生成' }}</span>
             </button>
           </aside>
 
@@ -955,7 +987,9 @@
                   </strong>
                   <span class="ka-pill">{{ stageBatchImageCount || job.count || 1 }} 张画作</span>
                   <span v-if="job.connection_name" class="ka-pill">{{ job.connection_name }}</span>
-                  <span class="ka-pill">{{ selectedSizeLabel || job.model }}</span>
+                  <span class="ka-pill">{{ job.model }}</span>
+                  <span v-if="jobStageSizeLabel" class="ka-pill">{{ jobStageSizeLabel }}</span>
+                  <span v-if="job.reference_count || job.references?.length" class="ka-pill">{{ job.reference_count || job.references?.length }}图参考</span>
                   <span v-if="elapsed" class="ka-pill">{{ elapsed }}s</span>
                   <span v-if="['queued', 'running'].includes(job.status)" class="ka-pill">生成中</span>
                   <span v-else-if="stageBatchImageCount > 0 && !visibleBatchFailures.length" class="ka-pill ok">已完成</span>
@@ -1011,7 +1045,7 @@
                       <pre>{{ visibleBatchFailures[0].error }}</pre>
                     </details>
                     <div class="ka-stage-err-actions">
-                      <button type="button" class="ka-btn sm primary" :disabled="submitting" @click="createJob">
+                      <button type="button" class="ka-btn sm primary" :disabled="isImageBusy" @click="createJob">
                         <Icon icon="lucide:rotate-ccw" width="13" height="13" />
                         <span>重新生成</span>
                       </button>
@@ -1029,6 +1063,7 @@
                   v-else
                   class="ka-batch-grid"
                   :class="batchGridClass"
+                  :style="{ '--batch-aspect-ratio': String(batchCardAspectNumber) }"
                 >
                   <template v-for="slot in stageBatchSlots" :key="slot.key">
                     <!-- 1) Completed Image Slot -->
@@ -1054,9 +1089,19 @@
                         <div class="ka-card-scrim" aria-hidden="true"></div>
                         <div class="ka-hover-dock" @click.stop>
                           <button
+                            v-if="job.prompt || job.references?.length"
                             type="button"
                             class="ka-dock-btn"
-                            title="设为参考图继续精修"
+                            title="回填该图的提示词、比例与原参考图"
+                            @click="reuseArtworkRecipe(job)"
+                          >
+                            <Icon icon="lucide:wand-sparkles" width="13" height="13" />
+                            <span>同款词</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="ka-dock-btn"
+                            title="将此生成结果设为参考图继续精修"
                             @click="sendAssetToImage({ id: slot.image.id, name: `结果 ${slot.image.index}`, url: slot.image.url, prompt: job.prompt })"
                           >
                             <Icon icon="lucide:image-plus" width="13" height="13" />
@@ -1126,7 +1171,7 @@
                         <button
                           type="button"
                           class="ka-btn sm primary"
-                          :disabled="submitting"
+                          :disabled="isImageBusy"
                           @click="retryFailedBatchSlot(slot.failureKey!)"
                         >
                           <Icon icon="lucide:rotate-ccw" width="12.5" height="12.5" />
@@ -1172,7 +1217,17 @@
                     />
                     <div class="ka-card-scrim" aria-hidden="true"></div>
                     <div class="ka-hover-dock" @click.stop>
-                      <button type="button" class="ka-dock-btn" title="设为参考图继续精修" @click="sendAssetToImage(img)">
+                      <button
+                        v-if="img.prompt || img.references?.length"
+                        type="button"
+                        class="ka-dock-btn"
+                        :title="img.references?.length ? `复用该图的提示词与 ${img.references.length} 张原参考图` : '复用该图的提示词与参数'"
+                        @click="reuseArtworkRecipe(img)"
+                      >
+                        <Icon icon="lucide:wand-sparkles" width="13" height="13" />
+                        <span>{{ img.references?.length ? '词+参' : '同款词' }}</span>
+                      </button>
+                      <button type="button" class="ka-dock-btn" title="将此图设为参考图继续精修" @click="sendAssetToImage(img)">
                         <Icon icon="lucide:image-plus" width="13" height="13" />
                         <span>参考图</span>
                       </button>
@@ -1410,13 +1465,13 @@
             <button
               type="button"
               class="ka-btn primary ka-submit-cta"
-              :disabled="videoSubmitting || !canSubmitVideo"
+              :disabled="isVideoBusy || !canSubmitVideo"
               @click="createVideoJob"
             >
-              <Icon v-if="videoSubmitting" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+              <Icon v-if="isVideoBusy" icon="lucide:loader-circle" class="spin" width="15" height="15" />
               <span>
                 {{
-                  videoSubmitting
+                  isVideoBusy
                     ? (extractJobProgressPercent(videoJob) > 0
                         ? `云端渲染 ${extractJobProgressPercent(videoJob)}% (${videoElapsed}s)`
                         : `异步渲染中 (${videoElapsed}s)`)
@@ -1433,7 +1488,7 @@
                   {{ videoJob ? deriveSmartJobTitle(videoJob.prompt, videoJob.name, 'video') : '视频放映舞台' }}
                 </strong>
                 <span v-if="videoJob" class="ka-pill">{{ videoJob.model }}</span>
-                <span class="ka-pill">{{ videoForm.resolution }} / {{ videoForm.aspect_ratio }} / {{ videoForm.seconds }}s</span>
+                <span class="ka-pill">{{ videoJob ? `${videoJob.resolution || videoForm.resolution} / ${videoJob.aspect_ratio || videoForm.aspect_ratio} / ${videoJob.seconds || videoForm.seconds}s` : `${videoForm.resolution} / ${videoForm.aspect_ratio} / ${videoForm.seconds}s` }}</span>
                 <span v-if="videoJob?.status === 'completed'" class="ka-pill ok">已完成</span>
               </div>
 
@@ -1498,7 +1553,7 @@
                   <strong class="ka-stage-err-title">{{ parseFriendlyJobError(videoJob.error).title }}</strong>
                   <p class="ka-stage-err-desc">{{ parseFriendlyJobError(videoJob.error).summary }}</p>
                   <div class="ka-stage-err-actions">
-                    <button type="button" class="ka-btn sm primary" :disabled="videoSubmitting" @click="createVideoJob">
+                    <button type="button" class="ka-btn sm primary" :disabled="isVideoBusy" @click="createVideoJob">
                       <Icon icon="lucide:rotate-ccw" width="13" height="13" />
                       <span>重新生成</span>
                     </button>
@@ -1778,7 +1833,17 @@
             <div v-if="selectedImage.prompt" class="ka-lightbox-prompt-field">
               <div class="ka-label">
                 <span>提示词</span>
-                <button type="button" class="ka-link" @click="copyPrompt(selectedImage.prompt)">复制</button>
+                <div style="display: inline-flex; align-items: center; gap: 10px">
+                  <button
+                    v-if="selectedImage.media_type !== 'video'"
+                    type="button"
+                    class="ka-link"
+                    @click="fillOnlyPromptFromViewer"
+                  >
+                    填入工作台
+                  </button>
+                  <button type="button" class="ka-link" @click="copyPrompt(selectedImage.prompt)">复制</button>
+                </div>
               </div>
               <div
                 class="ka-lightbox-prompt-box"
@@ -1787,22 +1852,61 @@
               ></div>
             </div>
 
+            <div v-if="selectedImage.references?.length" class="ka-field">
+              <div class="ka-label">
+                <span>原始参考图 ({{ selectedImage.references.length }})</span>
+                <button type="button" class="ka-link" @click="reuseArtworkRecipe(selectedImage, true)">一键复用词+参考图</button>
+              </div>
+              <div class="ka-ref-grid">
+                <div
+                  v-for="refItem in selectedImage.references"
+                  :key="refItem.id"
+                  class="ka-ref-tile"
+                  style="width: 52px; height: 52px; cursor: pointer"
+                  :title="`点击单独追加「${refItem.name}」为参考图`"
+                  @click="sendAssetToImage({ id: refItem.id, name: refItem.name, url: refItem.url }, { append: true, syncPrompt: false })"
+                >
+                  <img :src="refItem.url" :alt="refItem.name" />
+                </div>
+              </div>
+            </div>
+
             <div class="ka-lightbox-foot">
               <template v-if="selectedImage.media_type !== 'video'">
-                <div v-if="imageViewerSource === 'gallery'" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-                  <button type="button" class="ka-btn" @click="sendAssetToImage(selectedImage)">
-                    <Icon icon="lucide:image-plus" width="14" height="14" />设为参考图
+                <template v-if="imageViewerSource === 'gallery'">
+                  <button
+                    v-if="selectedImage.references?.length || selectedImage.prompt"
+                    type="button"
+                    class="ka-btn primary"
+                    @click="reuseArtworkRecipe(selectedImage, true)"
+                  >
+                    <Icon icon="lucide:wand-sparkles" width="14" height="14" />
+                    <span>{{ selectedImage.references?.length ? `复用提示词 + 原参考图 (${selectedImage.references.length})` : '复用提示词与参数' }}</span>
                   </button>
-                  <button type="button" class="ka-btn" @click="sendAssetToVideo(selectedImage)">
-                    <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
-                  </button>
-                </div>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToImage(selectedImage, { append: false, syncPrompt: true })">
+                      <Icon icon="lucide:image-plus" width="14" height="14" />设为参考图
+                    </button>
+                    <button
+                      v-if="inputImages.length > 0 && inputImages.length < MAX_INPUT_IMAGES"
+                      type="button"
+                      class="ka-btn"
+                      style="flex: 1"
+                      @click="sendAssetToImage(selectedImage, { append: true, syncPrompt: false })"
+                    >
+                      <Icon icon="lucide:plus" width="14" height="14" />追加参考
+                    </button>
+                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToVideo(selectedImage)">
+                      <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
+                    </button>
+                  </div>
+                </template>
                 <button v-else type="button" class="ka-btn primary" @click="applyPromptFromViewer()">
-                  <Icon icon="lucide:sparkles" width="14" height="14" />带入图片做同款
+                  <Icon icon="lucide:sparkles" width="14" height="14" />带入提示词与参考图做同款
                 </button>
               </template>
               <div v-if="imageViewerSource === 'gallery'" style="display: flex; gap: 8px">
-                <a :href="viewerDownloadUrl" :download="selectedImage.name" class="ka-btn primary" style="flex: 1">
+                <a :href="viewerDownloadUrl" :download="selectedImage.name" class="ka-btn" :class="{ primary: !selectedImage.prompt && !selectedImage.references?.length }" style="flex: 1">
                   <Icon icon="lucide:download" width="14" height="14" />下载原文件
                 </a>
                 <button type="button" class="ka-btn danger" title="删除作品" @click="runGalleryAction('delete', selectedImage.id)">
@@ -2065,6 +2169,7 @@ type Prompt = {
 }
 
 type Job = Record<string, any>
+type SavedReferenceItem = { id: string; name: string; url: string }
 type JobSummary = {
   id: string
   media_type?: 'image' | 'video'
@@ -2074,6 +2179,10 @@ type JobSummary = {
   updated_at?: string
   model: string
   prompt?: string
+  full_prompt?: string
+  submitted_aspect_ratio?: string
+  submitted_image_size?: string
+  reference_count?: number
   count: number
   concurrency: number
   succeeded?: number
@@ -2093,6 +2202,13 @@ type GalleryItem = {
   remote_url?: string
   prompt?: string
   model?: string
+  size?: string
+  aspect_ratio?: string
+  submitted_aspect_ratio?: string
+  submitted_image_size?: string
+  references?: SavedReferenceItem[]
+  reference_count?: number
+  job_id?: string
   width?: number
   height?: number
 }
@@ -2161,6 +2277,7 @@ const agentAssetPickerOpen = ref(false)
 const agentDragOver = ref(false)
 const uploadingAgentImage = ref(false)
 const uploadedAgentAssets = reactive<Record<string, Record<string, any>>>({})
+const imageAssetPickerOpen = ref(false)
 const videoAssetPickerOpen = ref(false)
 
 const initialSidebarOpen = (() => {
@@ -2469,6 +2586,7 @@ let filterTimer: ReturnType<typeof setTimeout> | undefined
 let galleryFilterTimer: ReturnType<typeof setTimeout> | undefined
 let libraryTimer: ReturnType<typeof setTimeout> | undefined
 let agentPollTimer: ReturnType<typeof setTimeout> | undefined
+let elapsedTickTimer: ReturnType<typeof setInterval> | undefined
 let requestVersion = 0
 let galleryRequestVersion = 0
 let toastSequence = 0
@@ -2547,6 +2665,16 @@ const isGrokSingleFirstFrame = computed(() => {
   const totalRefs = videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)
   return String(videoForm.model || '').toLowerCase() === 'grok-imagine-video-1.5' && totalRefs === 1 && !videoLastFrameFile.value
 })
+
+const isImageJobRunning = computed(() => (
+  Boolean(job.value && ['queued', 'running'].includes(String(job.value.status || '')))
+))
+const isImageBusy = computed(() => submitting.value || isImageJobRunning.value)
+
+const isVideoJobRunning = computed(() => (
+  Boolean(videoJob.value && ['queued', 'running'].includes(String(videoJob.value.status || '')))
+))
+const isVideoBusy = computed(() => videoSubmitting.value || isVideoJobRunning.value)
 
 const canSubmitVideo = computed(() => (
   Boolean(videoForm.prompt.trim()) || isGrokSingleFirstFrame.value
@@ -2672,23 +2800,71 @@ function parseFriendlyJobError(rawInput: unknown): ParsedFriendlyError {
   }
 }
 
+const batchCardAspectNumber = computed<number>(() => {
+  const j = job.value
+  if (!j) return 1
+  const firstImg = j.result?.images?.[0]
+  if (firstImg?.width && firstImg?.height && firstImg.height > 0) return firstImg.width / firstImg.height
+  const currentBatch = j.result?.current_batch
+  const rawRatio = String(
+    currentBatch?.submitted_aspect_ratio
+    || currentBatch?.aspect_ratio
+    || j.submitted_aspect_ratio
+    || j.aspect_ratio
+    || '',
+  ).trim()
+  if (/^\d+\s*:\s*\d+$/.test(rawRatio)) {
+    const [w, h] = rawRatio.split(':').map((n) => Number(n.trim()))
+    if (w > 0 && h > 0) return w / h
+  }
+  const rawSize = String(currentBatch?.size || j.size || '').trim()
+  const m = rawSize.match(/^(\d+)\s*[xX×]\s*(\d+)$/)
+  if (m) {
+    const w = Number(m[1])
+    const h = Number(m[2])
+    if (w > 0 && h > 0) return w / h
+  }
+  return 1
+})
+
 const batchCardAspectCss = computed<string>(() => {
   const j = job.value
-  const rawRatio = String(j?.aspect_ratio || form.aspect_ratio || '').trim()
+  if (!j) return '1 / 1'
+  const firstImg = j.result?.images?.[0]
+  if (firstImg?.width && firstImg?.height) return `${firstImg.width} / ${firstImg.height}`
+  const currentBatch = j.result?.current_batch
+  const rawRatio = String(
+    currentBatch?.submitted_aspect_ratio
+    || currentBatch?.aspect_ratio
+    || j.submitted_aspect_ratio
+    || j.aspect_ratio
+    || '',
+  ).trim()
   if (/^\d+\s*:\s*\d+$/.test(rawRatio)) {
     const [w, h] = rawRatio.split(':').map((n) => Number(n.trim()))
     if (w > 0 && h > 0) return `${w} / ${h}`
   }
-  const rawSize = String(j?.size || form.size || '').trim()
+  const rawSize = String(currentBatch?.size || j.size || '').trim()
   const m = rawSize.match(/^(\d+)\s*[xX×]\s*(\d+)$/)
   if (m) {
     const w = Number(m[1])
     const h = Number(m[2])
     if (w > 0 && h > 0) return `${w} / ${h}`
   }
-  const firstImg = j?.result?.images?.[0]
-  if (firstImg?.width && firstImg?.height) return `${firstImg.width} / ${firstImg.height}`
   return '1 / 1'
+})
+
+const jobStageSizeLabel = computed<string>(() => {
+  const j = job.value
+  if (!j) return ''
+  const currentBatch = j.result?.current_batch
+  const ratio = String(currentBatch?.submitted_aspect_ratio || currentBatch?.aspect_ratio || j.submitted_aspect_ratio || j.aspect_ratio || '').trim()
+  const tier = String(currentBatch?.submitted_image_size || currentBatch?.image_size || j.submitted_image_size || j.image_size || '').trim()
+  const size = String(currentBatch?.size || j.size || '').trim()
+  if (ratio && ratio !== 'auto' && tier && tier !== 'auto') return `${ratio} / ${tier}`
+  if (size && size !== 'auto') return size
+  if (ratio && ratio !== 'auto') return ratio
+  return ''
 })
 
 const stageBatchImageCount = computed<number>(() => (
@@ -4306,6 +4482,8 @@ function startNewCreation() {
 function onPickImageHistory(jobId: string) {
   if (!jobId) {
     job.value = null
+    submitting.value = false
+    elapsed.value = 0
     return
   }
   const found = imageHistoryItems.value.find((i) => i.id === jobId)
@@ -4353,6 +4531,8 @@ async function createJob() {
         media_type: 'image',
         aspect_ratio: (isGeminiModel.value || !form.size) ? form.aspect_ratio : '',
         image_size: (isGeminiModel.value || !form.size) ? form.image_size : '',
+        submitted_aspect_ratio: activeImageRatio.value,
+        submitted_image_size: activeImageResolution.value,
         quality: (qualities.length && form.quality !== 'auto') ? form.quality : '',
         count,
         concurrency: resolveConcurrencyChoice(form.model, count, concurrencyMode.value),
@@ -4377,6 +4557,7 @@ async function createJob() {
     startPollingJob(created.id)
   } catch (error: any) {
     showToast('error', error.message)
+  } finally {
     submitting.value = false
   }
 }
@@ -4393,6 +4574,8 @@ function normalizeVideoModel() {
 function onPickVideoHistory(jobId: string) {
   if (!jobId) {
     videoJob.value = null
+    videoSubmitting.value = false
+    videoElapsed.value = 0
     return
   }
   void (async () => {
@@ -4409,8 +4592,10 @@ function onPickVideoHistory(jobId: string) {
       if (restored.resolution) videoForm.resolution = restored.resolution
       if (restored.seconds) videoForm.seconds = Number(restored.seconds)
       videoElapsed.value = Math.round(Number(restored.result?.duration_seconds) || 0)
-      videoSubmitting.value = ['queued', 'running'].includes(restored.status)
-      if (videoSubmitting.value) startPollingJob(restored.id)
+      if (['queued', 'running'].includes(restored.status)) {
+        videoStartedAt.value = Date.parse(restored.started_at || restored.created_at || '') || Date.now()
+        startPollingJob(restored.id)
+      }
     } catch (error: any) {
       showToast('error', error.message)
     }
@@ -4490,8 +4675,91 @@ async function createVideoJob() {
     startPollingJob(created.id)
   } catch (error: any) {
     showToast('error', error.message)
+  } finally {
     videoSubmitting.value = false
   }
+}
+
+async function loadReferencesIntoForm(refs: Array<{ name?: string; url: string }>, append = false): Promise<number> {
+  if (!Array.isArray(refs) || !refs.length) {
+    if (!append) clearInputImages()
+    return 0
+  }
+  const files: File[] = []
+  for (let idx = 0; idx < refs.length; idx += 1) {
+    const refItem = refs[idx]
+    if (!refItem?.url) continue
+    try {
+      const res = await fetch(String(refItem.url))
+      if (!res.ok) continue
+      const blob = await res.blob()
+      if (!blob.size) continue
+      const mime = blob.type && INPUT_IMAGE_TYPES.has(blob.type) ? blob.type : 'image/png'
+      const ext = mime.includes('webp') ? 'webp' : mime.includes('jpeg') ? 'jpg' : 'png'
+      const rawName = String(refItem.name || `reference-${idx + 1}`).replace(/\.[a-z0-9]+$/i, '')
+      files.push(new File([blob], `${rawName}.${ext}`, { type: mime }))
+    } catch {}
+  }
+  if (!append) clearInputImages()
+  if (files.length) addInputFiles(files)
+  return files.length
+}
+
+function restoreFormRatioAndSize(source: Record<string, any>) {
+  const subRatio = String(source.submitted_aspect_ratio || source.aspect_ratio || '').trim()
+  const subTier = String(source.submitted_image_size || source.image_size || '').trim().toUpperCase()
+  if (subRatio && IMAGE_RATIOS.includes(subRatio as ImageRatio)) {
+    applyQuickRatio(subRatio as ImageRatio)
+    if (subTier && IMAGE_RESOLUTIONS.includes(subTier as ImageResolution)) {
+      applyQuickResolution(subTier as ImageResolution)
+    }
+  } else if (source.size) {
+    const preset = imageSizePreset(String(source.size))
+    if (preset.ratio !== 'auto') applyQuickRatio(preset.ratio)
+    if (preset.resolution !== 'auto') applyQuickResolution(preset.resolution)
+    form.size = String(source.size)
+  }
+}
+
+async function reuseArtworkRecipe(source: Record<string, any>, closeViewer = false) {
+  if (closeViewer) closeImageViewer()
+  try {
+    let detail = source
+    if ((!Array.isArray(detail.references) || !detail.references.length) && detail.job_id) {
+      try {
+        const fetchedJob = await api(`/api/jobs/${detail.job_id}`)
+        if (fetchedJob) detail = { ...fetchedJob, ...detail, prompt: detail.prompt || fetchedJob.prompt, references: fetchedJob.references || [] }
+      } catch {}
+    }
+    if (detail.prompt) form.prompt = String(detail.prompt)
+    if (detail.connection_id) form.connection_id = String(detail.connection_id)
+    if (detail.model) {
+      form.model = String(detail.model)
+      normalizeModel()
+    }
+    restoreFormRatioAndSize(detail)
+    const refList = Array.isArray(detail.references) ? detail.references : []
+    const loadedRefs = await loadReferencesIntoForm(refList, false)
+    mobileStudioPane.value = 'controls'
+    if (activeView.value !== 'create') await switchView('create')
+    showToast('success', loadedRefs > 0 ? `已复用完整提示词与 ${loadedRefs} 张原始参考图` : '已复用完整提示词与画面规格')
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+function fillOnlyPromptFromViewer() {
+  if (!selectedImage.value?.prompt) return
+  form.prompt = String(selectedImage.value.prompt)
+  if (selectedImage.value.model) {
+    form.model = String(selectedImage.value.model)
+    normalizeModel()
+  }
+  restoreFormRatioAndSize(selectedImage.value)
+  closeImageViewer()
+  mobileStudioPane.value = 'controls'
+  void switchView('create')
+  showToast('info', '已填入提示词与模型参数')
 }
 
 // Cross-Mode Handoff
@@ -4507,18 +4775,28 @@ async function sendAssetToVideo(asset: Record<string, any>) {
   await switchView('video')
 }
 
-async function sendAssetToImage(asset: Record<string, any>) {
+async function sendAssetToImage(
+  asset: Record<string, any>,
+  opts: { append?: boolean; syncPrompt?: boolean; keepPicker?: boolean } = {},
+) {
   closeImageViewer()
+  const append = Boolean(opts.append)
+  const syncPrompt = opts.syncPrompt !== undefined ? opts.syncPrompt : !append
+  if (!opts.keepPicker) imageAssetPickerOpen.value = false
   try {
     const res = await fetch(String(asset.url))
     const blob = await res.blob()
-    const file = new File([blob], String(asset.name || 'reference.png'), { type: blob.type || 'image/png' })
-    clearInputImages()
+    const mime = blob.type && INPUT_IMAGE_TYPES.has(blob.type) ? blob.type : 'image/png'
+    const file = new File([blob], String(asset.name || 'reference.png'), { type: mime })
+    if (!append) clearInputImages()
     addInputFiles([file])
-    if (!form.prompt.trim() && asset.prompt) form.prompt = String(asset.prompt)
-    job.value = null
+    if (syncPrompt && asset.prompt && !form.prompt.trim()) {
+      form.prompt = String(asset.prompt)
+    }
+    if (!isImageJobRunning.value) job.value = null
     mobileStudioPane.value = 'controls'
-    await switchView('create')
+    if (activeView.value !== 'create') await switchView('create')
+    showToast('info', append ? `已追加至参考图 (${inputImages.value.length}/${MAX_INPUT_IMAGES})` : '已设为参考图')
   } catch (error: any) {
     showToast('error', error.message)
   }
@@ -4850,19 +5128,25 @@ async function pollJob(jobId: string, pollErrors = 0) {
     upsertJobHistory(updated)
     if (job.value?.id === jobId) {
       job.value = updated
-      elapsed.value = Math.round((Date.now() - startedAt.value) / 1000)
+      if (['queued', 'running'].includes(updated.status)) {
+        elapsed.value = Math.max(0, Math.round((Date.now() - startedAt.value) / 1000))
+      } else {
+        elapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - startedAt.value) / 1000))
+      }
     }
     if (videoJob.value?.id === jobId) {
       videoJob.value = updated
-      videoElapsed.value = Math.round((Date.now() - videoStartedAt.value) / 1000)
+      if (['queued', 'running'].includes(updated.status)) {
+        videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
+      } else {
+        videoElapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - videoStartedAt.value) / 1000))
+      }
     }
     if (['queued', 'running'].includes(updated.status)) {
       setTimeout(() => void pollJob(jobId, 0), updated.media_type === 'video' ? 2500 : 1200)
       return
     }
     pollingJobIds.delete(jobId)
-    if (job.value?.id === jobId) submitting.value = false
-    if (videoJob.value?.id === jobId) videoSubmitting.value = false
     void Promise.all([loadBoardAssets(), loadStorage(), loadJobHistory(true)])
     if (activeView.value === 'gallery') void resetGallery()
   } catch {
@@ -4896,7 +5180,7 @@ function dismissAllCurrentJobErrors() {
 
 async function retryFailedBatchSlot(failureKey: string) {
   const currentJob = job.value
-  if (!currentJob || submitting.value) return
+  if (!currentJob || isImageBusy.value) return
   dismissedFailureKeys.add(failureKey)
   persistDismissedFailures()
   try {
@@ -4912,8 +5196,10 @@ async function retryFailedBatchSlot(failureKey: string) {
         model: currentJob.model || form.model,
         prompt: currentJob.prompt || form.prompt,
         size: currentJob.size || form.size,
-        aspect_ratio: currentJob.aspect_ratio || form.aspect_ratio || '',
-        image_size: currentJob.image_size || form.image_size || '',
+        aspect_ratio: currentJob.aspect_ratio || '',
+        image_size: currentJob.image_size || '',
+        submitted_aspect_ratio: currentJob.submitted_aspect_ratio || currentJob.aspect_ratio || '',
+        submitted_image_size: currentJob.submitted_image_size || currentJob.image_size || '',
         quality: (qualities.length && form.quality !== 'auto') ? form.quality : '',
         count: 1,
         concurrency: 1,
@@ -4928,6 +5214,7 @@ async function retryFailedBatchSlot(failureKey: string) {
     startPollingJob(created.id)
   } catch (error: any) {
     showToast('error', error.message)
+  } finally {
     submitting.value = false
   }
 }
@@ -4974,30 +5261,40 @@ function deleteCurrentVideoJob() {
   if (videoJob.value?.id) void deleteHistoryJobById(videoJob.value.id)
 }
 
-function refillFromImageHistory(item: HistoryRecordItem) {
-  if (item.prompt) form.prompt = item.prompt
-  if (item.model) {
-    form.model = item.model
-    normalizeModel()
+async function refillFromImageHistory(item: HistoryRecordItem) {
+  try {
+    const full = await api(`/api/jobs/${item.id}`).catch(() => item)
+    await reuseArtworkRecipe(full, false)
+  } catch {
+    if (item.full_prompt || item.prompt) form.prompt = String(item.full_prompt || item.prompt)
+    if (item.model) {
+      form.model = item.model
+      normalizeModel()
+    }
+    mobileStudioPane.value = 'controls'
+    showToast('info', '已回填该记录的提示词与模型')
   }
-  mobileStudioPane.value = 'controls'
-  showToast('info', '已回填该记录的提示词与模型')
 }
 
-function refillFromVideoHistory(item: HistoryRecordItem) {
-  if (item.prompt) videoForm.prompt = item.prompt
-  if (item.model) {
-    videoForm.model = item.model
+async function refillFromVideoHistory(item: HistoryRecordItem) {
+  const full = await api(`/api/jobs/${item.id}`).catch(() => item)
+  if (full.prompt) videoForm.prompt = String(full.prompt)
+  if (full.model) {
+    videoForm.model = String(full.model)
     normalizeVideoModel()
   }
+  if (full.aspect_ratio) videoForm.aspect_ratio = String(full.aspect_ratio)
+  if (full.resolution) videoForm.resolution = String(full.resolution)
+  if (full.seconds) videoForm.seconds = Number(full.seconds)
   mobileStudioPane.value = 'controls'
-  showToast('info', '已回填该视频记录的提示词与模型')
+  showToast('info', '已回填该视频记录的完整提示词与参数')
 }
 
 function summaryFromJob(value: Job): JobSummary {
   const mediaType = value.media_type || value.result?.media_type || (value.result?.videos?.length ? 'video' : 'image')
   const firstImg = value.result?.images?.[0]
   const firstVid = value.result?.videos?.[0]
+  const refCount = Number(value.reference_count ?? value.references?.length ?? value.reference_ids?.length ?? 0) || 0
   return {
     id: value.id,
     media_type: mediaType,
@@ -5007,6 +5304,10 @@ function summaryFromJob(value: Job): JobSummary {
     updated_at: value.updated_at || value.completed_at || value.created_at,
     model: value.model,
     prompt: String(value.prompt || '').slice(0, 140),
+    full_prompt: String(value.prompt || ''),
+    submitted_aspect_ratio: String(value.submitted_aspect_ratio || value.aspect_ratio || ''),
+    submitted_image_size: String(value.submitted_image_size || value.image_size || ''),
+    reference_count: refCount,
     count: Number(value.result?.requested ?? value.count) || 1,
     concurrency: Number(value.concurrency) || 1,
     succeeded: Number(value.result?.succeeded ?? value.result?.images?.length ?? 0),
@@ -5040,14 +5341,18 @@ async function restoreHistoryJob(item: JobSummary) {
     job.value = restored
     form.prompt = restored.prompt || ''
     if (restored.connection_id) form.connection_id = restored.connection_id
-    form.model = restored.model || form.model
-    form.size = restored.size || ''
-    form.aspect_ratio = restored.aspect_ratio || ''
-    form.image_size = restored.image_size || ''
+    if (restored.model) {
+      form.model = restored.model
+      normalizeModel()
+    }
+    restoreFormRatioAndSize(restored)
     form.count = Math.max(1, Number(restored.count) || 1)
-    elapsed.value = Number(restored.result?.duration_seconds) || 0
-    submitting.value = ['queued', 'running'].includes(restored.status)
-    if (submitting.value) startPollingJob(restored.id)
+    await loadReferencesIntoForm(Array.isArray(restored.references) ? restored.references : [], false)
+    elapsed.value = Math.round(Number(restored.result?.duration_seconds) || 0)
+    if (['queued', 'running'].includes(restored.status)) {
+      startedAt.value = Date.parse(restored.started_at || restored.created_at || '') || Date.now()
+      startPollingJob(restored.id)
+    }
   } catch (error: any) {
     showToast('error', error.message)
   }
@@ -5125,9 +5430,13 @@ function applyPromptToImage(item: Prompt) {
   void switchView('create')
 }
 
-function applyPromptFromViewer() {
-  if (!selectedImage.value?.prompt) return
-  form.prompt = selectedImage.value.prompt
+async function applyPromptFromViewer() {
+  const current = selectedImage.value
+  if (!current?.prompt) return
+  form.prompt = current.prompt
+  if (current.url) {
+    await loadReferencesIntoForm([{ name: current.name || 'prompt-ref', url: current.url }], false)
+  }
   mobileStudioPane.value = 'controls'
   closeImageViewer()
   void switchView('create')
@@ -5289,6 +5598,9 @@ function openGalleryImage(item: GalleryItem) {
 function openGeneratedImage(image: any) {
   if (!image?.url) return
   imageViewerSource.value = 'gallery'
+  const refs = Array.isArray(image.references) && image.references.length
+    ? image.references
+    : (Array.isArray(job.value?.references) ? job.value!.references : [])
   selectedImage.value = {
     id: image.id || String(image.index || 1),
     media_type: 'image',
@@ -5296,8 +5608,14 @@ function openGeneratedImage(image: any) {
     bytes: image.bytes || 0,
     created_at: image.created_at || '',
     url: image.url,
-    prompt: image.prompt || form.prompt,
+    prompt: image.prompt || job.value?.prompt || form.prompt,
     model: image.model || job.value?.model || form.model,
+    submitted_aspect_ratio: image.submitted_aspect_ratio || job.value?.submitted_aspect_ratio || job.value?.aspect_ratio,
+    submitted_image_size: image.submitted_image_size || job.value?.submitted_image_size || job.value?.image_size,
+    size: image.size || job.value?.size,
+    references: refs,
+    reference_count: refs.length,
+    job_id: job.value?.id || '',
     width: image.width,
     height: image.height,
   }
@@ -5436,6 +5754,14 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('paste', onPasteImages)
   window.addEventListener('resize', onWindowResize, { passive: true })
+  elapsedTickTimer = setInterval(() => {
+    if (isImageJobRunning.value && startedAt.value > 0) {
+      elapsed.value = Math.max(0, Math.round((Date.now() - startedAt.value) / 1000))
+    }
+    if (isVideoJobRunning.value && videoStartedAt.value > 0) {
+      videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
+    }
+  }, 1000)
   await getRuntime()
   await Promise.all([loadSettings(), loadStorage(), loadCatalog()])
   await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
@@ -5469,6 +5795,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', onWindowResize)
   observer?.disconnect()
   if (agentPollTimer) clearTimeout(agentPollTimer)
+  if (elapsedTickTimer) clearInterval(elapsedTickTimer)
   clearInputImages()
   clearVideoLocalFile()
   studioRuntime?.dispose()

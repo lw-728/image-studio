@@ -1640,13 +1640,79 @@ class Gallery:
         self.output_dir = output_dir.resolve()
         self.private_dir = self.output_dir / ".klong"
         self.metadata_dir = self.private_dir / "jobs"
+        self.refs_dir = self.private_dir / "refs"
         self.lock = threading.RLock()
 
     def image_id(self, path: Path) -> str:
         relative = path.resolve().relative_to(self.output_dir).as_posix()
         return base64.urlsafe_b64encode(relative.encode("utf-8")).decode("ascii").rstrip("=")
 
+    def persist_reference_inputs(self, data_urls: list[str], asset_paths: list[str]) -> list[str]:
+        saved: list[str] = []
+        blobs: list[bytes] = []
+        for raw_url in data_urls[:MAX_INPUT_IMAGES]:
+            if "," not in raw_url:
+                continue
+            _, encoded = raw_url.split(",", 1)
+            try:
+                content = base64.b64decode(encoded, validate=True)
+                if content and len(content) <= MAX_INPUT_BYTES:
+                    blobs.append(content)
+            except (binascii.Error, ValueError):
+                continue
+        for ap in asset_paths[:MAX_INPUT_IMAGES]:
+            try:
+                p = Path(ap).resolve()
+                if p.is_file() and p.stat().st_size <= MAX_INPUT_BYTES:
+                    blobs.append(p.read_bytes())
+            except OSError:
+                continue
+        if not blobs:
+            return saved
+        self.refs_dir.mkdir(parents=True, exist_ok=True)
+        for content in blobs[:MAX_INPUT_IMAGES]:
+            try:
+                mime = image_mime(content)
+            except ValueError:
+                continue
+            ext = ".png" if mime == "image/png" else ".webp" if mime == "image/webp" else ".jpg"
+            digest = hashlib.sha256(content).hexdigest()[:20]
+            fname = f"ref-{digest}{ext}"
+            target = self.refs_dir / fname
+            if not target.is_file():
+                try:
+                    target.write_bytes(content)
+                except OSError:
+                    continue
+            saved.append(fname)
+        return saved
+
+    def hydrate_references(self, raw_files: object) -> list[dict[str, str]]:
+        if not isinstance(raw_files, list):
+            return []
+        out: list[dict[str, str]] = []
+        for raw_fn in raw_files:
+            fname = clean(raw_fn)
+            if not re.fullmatch(r"ref-[0-9a-f]{12,40}\.(?:png|jpg|jpeg|webp)", fname):
+                continue
+            if (self.refs_dir / fname).is_file():
+                rid = f"ref_{fname}"
+                out.append({
+                    "id": rid,
+                    "name": f"参考图 {len(out) + 1}",
+                    "url": f"/api/gallery/image?id={rid}",
+                })
+        return out
+
     def resolve_image(self, image_id: str) -> Path:
+        if image_id.startswith("ref_"):
+            fname = image_id[4:]
+            if not re.fullmatch(r"ref-[0-9a-f]{12,40}\.(?:png|jpg|jpeg|webp)", fname):
+                raise ValueError("invalid reference id")
+            ref_target = (self.refs_dir / fname).resolve()
+            if ref_target.parent != self.refs_dir.resolve() or not ref_target.is_file():
+                raise ValueError("reference media not found")
+            return ref_target
         try:
             padding = "=" * (-len(image_id) % 4)
             relative_text = base64.urlsafe_b64decode(image_id + padding).decode("utf-8")
@@ -1732,6 +1798,9 @@ class Gallery:
                 "height": detail.get("height"),
                 "duration_seconds": detail.get("duration_seconds"),
                 "job_id": clean(detail.get("job_id")),
+                "submitted_aspect_ratio": clean(detail.get("submitted_aspect_ratio") or detail.get("aspect_ratio")),
+                "submitted_image_size": clean(detail.get("submitted_image_size") or detail.get("image_size")),
+                "references": self.hydrate_references(detail.get("reference_files")),
                 "_path": path,
                 "_sort_time": stat.st_mtime,
             })
@@ -1956,7 +2025,13 @@ class Gallery:
 
     def record_job(self, job: dict[str, Any], payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         decorated = dict(result)
-        decorated["images"] = self._decorate_media_list(result.get("images", []))
+        refs = self.hydrate_references(job.get("reference_files") or payload.get("reference_files"))
+        imgs = self._decorate_media_list(result.get("images", []))
+        if refs:
+            for it in imgs:
+                it.setdefault("references", refs)
+                it.setdefault("reference_count", len(refs))
+        decorated["images"] = imgs
         decorated["videos"] = self._decorate_media_list(result.get("videos", []))
         with self.lock:
             record_generation_manifest(self.output_dir, job, payload, result)
@@ -1994,6 +2069,11 @@ class Gallery:
         media_type = clean(data.get("media_type")) or ("video" if data.get("videos") else "image")
         images = self._restore_manifest_media(data.get("images", []), IMAGE_EXTENSIONS)
         videos = self._restore_manifest_media(data.get("videos", []), VIDEO_EXTENSIONS)
+        refs = self.hydrate_references(data.get("reference_files"))
+        if refs:
+            for it in images:
+                it.setdefault("references", refs)
+                it.setdefault("reference_count", len(refs))
         duration = data.get("duration_seconds")
         if duration is None:
             try:
@@ -2036,6 +2116,11 @@ class Gallery:
             "size": clean(data.get("size")),
             "aspect_ratio": clean(data.get("aspect_ratio")),
             "image_size": clean(data.get("image_size")).upper(),
+            "submitted_aspect_ratio": clean(data.get("submitted_aspect_ratio") or data.get("aspect_ratio")),
+            "submitted_image_size": clean(data.get("submitted_image_size") or data.get("image_size")).upper(),
+            "reference_files": [clean(x) for x in (data.get("reference_files") or []) if clean(x)],
+            "references": refs,
+            "reference_count": len(refs),
             "resolution": clean(data.get("resolution")),
             "seconds": int(data.get("seconds") or 0),
             "remote_task_id": clean(data.get("remote_task_id")),
@@ -2445,8 +2530,29 @@ class Jobs:
                 asset = self.gallery.get_asset(clean(aid))
                 if asset and asset["media_type"] == "image":
                     asset_paths.append(str(asset["path"]))
+        if not input_images and not asset_paths and previous_job and isinstance(previous_job.get("reference_files"), list):
+            for fname in previous_job["reference_files"][:MAX_INPUT_IMAGES]:
+                ref_p = (self.gallery.refs_dir / clean(fname)).resolve()
+                if ref_p.parent == self.gallery.refs_dir.resolve() and ref_p.is_file():
+                    asset_paths.append(str(ref_p))
 
-        payload = {**payload, "input_images": input_images, "_asset_paths": asset_paths}
+        reference_files = self.gallery.persist_reference_inputs(input_images, asset_paths)
+        hydrated_refs = self.gallery.hydrate_references(reference_files)
+        raw_submitted_ratio = clean(payload.get("submitted_aspect_ratio") or payload.get("aspect_ratio") or (previous_job.get("submitted_aspect_ratio") if previous_job else ""))
+        raw_submitted_tier = clean(payload.get("submitted_image_size") or payload.get("image_size") or (previous_job.get("submitted_image_size") if previous_job else "")).upper()
+        if raw_submitted_ratio.lower() == "auto":
+            raw_submitted_ratio = ""
+        if raw_submitted_tier.lower() == "auto":
+            raw_submitted_tier = ""
+
+        payload = {
+            **payload,
+            "input_images": input_images,
+            "_asset_paths": asset_paths,
+            "reference_files": reference_files,
+            "submitted_aspect_ratio": raw_submitted_ratio,
+            "submitted_image_size": raw_submitted_tier,
+        }
         payload.pop("input_image", None)
         previous_result, previous_batches = continuation_result(previous_job)
         job_id = continue_job_id or secrets.token_hex(8)
@@ -2501,6 +2607,9 @@ class Jobs:
             "size": size,
             "aspect_ratio": aspect_ratio,
             "image_size": image_size,
+            "submitted_aspect_ratio": raw_submitted_ratio or aspect_ratio,
+            "submitted_image_size": raw_submitted_tier or image_size,
+            "reference_files": reference_files,
             "mode": mode,
             "protocol": requested_protocol,
             "connection_id": connection["id"],
@@ -2532,6 +2641,11 @@ class Jobs:
             "size": size,
             "aspect_ratio": aspect_ratio,
             "image_size": image_size,
+            "submitted_aspect_ratio": raw_submitted_ratio or aspect_ratio,
+            "submitted_image_size": raw_submitted_tier or image_size,
+            "reference_files": reference_files,
+            "references": hydrated_refs,
+            "reference_count": len(hydrated_refs),
             "count": count,
             "concurrency": concurrency,
             "progress": [],
@@ -2790,8 +2904,12 @@ class Jobs:
             "completed_at": job.get("completed_at", ""),
             "model": job.get("model", ""),
             "prompt": clean(job.get("prompt"))[:140],
+            "full_prompt": str(job.get("prompt") or ""),
             "connection_id": job.get("connection_id", ""),
             "connection_name": job.get("connection_name", ""),
+            "submitted_aspect_ratio": clean(job.get("submitted_aspect_ratio") or job.get("aspect_ratio")),
+            "submitted_image_size": clean(job.get("submitted_image_size") or job.get("image_size")),
+            "reference_count": int(job.get("reference_count") or len(job.get("references") or job.get("reference_files") or [])),
             "count": result.get("requested", job.get("count", 1)),
             "concurrency": job.get("concurrency", 1),
             "succeeded": result.get("succeeded", 0),

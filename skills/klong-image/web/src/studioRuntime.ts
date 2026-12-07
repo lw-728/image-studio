@@ -77,6 +77,10 @@ type StoredConnection = {
 type StoredImage = {
   id: string
   media_type?: 'image' | 'video'
+  is_reference_only?: boolean
+  reference_ids?: string[]
+  submitted_aspect_ratio?: string
+  submitted_image_size?: string
   name: string
   bytes: number
   created_at: string
@@ -1552,7 +1556,8 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async storageSnapshot() {
-    const images = await this.db.getAll('images') as StoredImage[]
+    const allImages = await this.db.getAll('images') as StoredImage[]
+    const images = allImages.filter((i) => !i.is_reference_only)
     const estimate: StorageEstimate = await navigator.storage?.estimate?.().catch(() => ({})) || {}
     const persisted = await navigator.storage?.persisted?.().catch(() => false) || false
     const videoCount = images.filter((i) => i.media_type === 'video').length
@@ -1597,15 +1602,67 @@ class BrowserRuntime implements StudioRuntime {
     return url
   }
 
-  private imagePublic(image: StoredImage, url: string) {
-    const { blob: _blob, job_id: _jobId, ...publicImage } = image
-    return { ...publicImage, media_type: image.media_type || 'image', relative_path: image.name, url }
+  private async persistReferenceBlobs(blobs: Blob[]): Promise<string[]> {
+    if (!blobs.length) return []
+    const ids: string[] = []
+    const createdAt = nowIso()
+    for (let idx = 0; idx < blobs.length; idx += 1) {
+      const blob = blobs[idx]
+      const buf = await blob.arrayBuffer()
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf))
+      const hex = Array.from(digest.slice(0, 10)).map((b) => b.toString(16).padStart(2, '0')).join('')
+      const id = `ref_${hex}`
+      const existing = await this.db.get('images', id) as StoredImage | undefined
+      if (!existing) {
+        const ext = blob.type.includes('webp') ? '.webp' : blob.type.includes('jpeg') ? '.jpg' : '.png'
+        await this.db.put('images', {
+          id,
+          media_type: 'image',
+          is_reference_only: true,
+          name: `参考图-${idx + 1}${ext}`,
+          bytes: blob.size,
+          created_at: createdAt,
+          blob,
+          prompt: '',
+          model: '',
+          protocol: '',
+          mode: 'reference',
+          job_id: '',
+        } as StoredImage)
+      }
+      ids.push(id)
+    }
+    return ids
+  }
+
+  private async hydrateReferences(refIds: unknown): Promise<Array<{ id: string; name: string; url: string }>> {
+    if (!Array.isArray(refIds) || !refIds.length) return []
+    const out: Array<{ id: string; name: string; url: string }> = []
+    for (let i = 0; i < refIds.length; i += 1) {
+      const rid = String(refIds[i] || '').trim()
+      if (!rid) continue
+      const url = await this.imageUrl(rid)
+      if (url) out.push({ id: rid, name: `参考图 ${out.length + 1}`, url })
+    }
+    return out
+  }
+
+  private imagePublic(image: StoredImage, url: string, references: Array<{ id: string; name: string; url: string }> = []) {
+    const { blob: _blob, job_id: _jobId, is_reference_only: _refOnly, ...publicImage } = image
+    return {
+      ...publicImage,
+      media_type: image.media_type || 'image',
+      relative_path: image.name,
+      url,
+      ...(references.length ? { references, reference_count: references.length } : {}),
+    }
   }
 
   private async galleryRecords(keyword = '', mediaType = 'all') {
     const value = keyword.trim().toLocaleLowerCase()
     const images = await this.db.getAll('images') as StoredImage[]
     return images.filter((image) => {
+      if (image.is_reference_only) return false
       const kind = image.media_type || 'image'
       if (mediaType === 'image' && kind !== 'image') return false
       if (mediaType === 'video' && kind !== 'video') return false
@@ -1628,7 +1685,9 @@ class BrowserRuntime implements StudioRuntime {
     })
     const safeOffset = records.length && offset >= records.length ? Math.floor((records.length - 1) / limit) * limit : offset
     const pageRecords = records.slice(safeOffset, safeOffset + limit)
-    const items = await Promise.all(pageRecords.map(async (image) => this.imagePublic(image, await this.imageUrl(image.id))))
+    const items = await Promise.all(pageRecords.map(async (image) => (
+      this.imagePublic(image, await this.imageUrl(image.id), await this.hydrateReferences(image.reference_ids))
+    )))
     return {
       items, total: records.length, offset: safeOffset, limit,
       page: Math.floor(safeOffset / limit) + 1,
@@ -1749,11 +1808,18 @@ class BrowserRuntime implements StudioRuntime {
 
   private async hydrateJob(job: Record<string, any>) {
     const result = job.result ? { ...job.result } : job.result
+    const jobRefs = await this.hydrateReferences(job.reference_ids)
     if (result?.images) {
-      result.images = await Promise.all(result.images.map(async (image: Record<string, any>) => ({
-        ...image,
-        url: image.id ? await this.imageUrl(image.id) : '',
-      })))
+      result.images = await Promise.all(result.images.map(async (image: Record<string, any>) => {
+        const itemRefs = Array.isArray(image.reference_ids) && image.reference_ids.length
+          ? await this.hydrateReferences(image.reference_ids)
+          : jobRefs
+        return {
+          ...image,
+          url: image.id ? await this.imageUrl(image.id) : '',
+          ...(itemRefs.length ? { references: itemRefs, reference_count: itemRefs.length } : {}),
+        }
+      }))
     }
     if (result?.videos) {
       result.videos = await Promise.all(result.videos.map(async (video: Record<string, any>) => ({
@@ -1761,7 +1827,12 @@ class BrowserRuntime implements StudioRuntime {
         url: video.id ? await this.imageUrl(video.id) : '',
       })))
     }
-    return { ...job, result }
+    return {
+      ...job,
+      result,
+      references: jobRefs,
+      reference_count: jobRefs.length,
+    }
   }
 
   private summary(job: Record<string, any>) {
@@ -1769,6 +1840,9 @@ class BrowserRuntime implements StudioRuntime {
     const mediaType = job.media_type || result.media_type || (result.videos?.length ? 'video' : 'image')
     const image = result.images?.[0]
     const video = result.videos?.[0]
+    const refCount = Array.isArray(job.references)
+      ? job.references.length
+      : (Array.isArray(job.reference_ids) ? job.reference_ids.length : 0)
     return {
       id: job.id,
       media_type: mediaType,
@@ -1779,8 +1853,12 @@ class BrowserRuntime implements StudioRuntime {
       completed_at: job.completed_at || '',
       model: job.model,
       prompt: String(job.prompt || '').slice(0, 140),
+      full_prompt: String(job.prompt || ''),
       connection_id: job.connection_id,
       connection_name: job.connection_name,
+      submitted_aspect_ratio: String(job.submitted_aspect_ratio || job.aspect_ratio || ''),
+      submitted_image_size: String(job.submitted_image_size || job.image_size || ''),
+      reference_count: refCount,
       count: result.requested || job.count,
       concurrency: job.concurrency,
       succeeded: result.succeeded || 0,
@@ -1851,19 +1929,65 @@ class BrowserRuntime implements StudioRuntime {
     const geminiImageConfig = modelProtocol === 'gemini' || modelProtocol === 'm2a'
       ? normalizeGeminiImageConfig(payload, size)
       : { aspect_ratio: '', image_size: '' }
+    const continueJobId = String(payload.continue_job_id || '').trim()
+    const previousJob = continueJobId ? await this.db.get('jobs', continueJobId) as Record<string, any> | undefined : undefined
     const inputImages = normalizeInputImages(payload)
-    const inputImageBlobs = await Promise.all(inputImages.map(inputImageBlob))
+    let inputImageBlobs = await Promise.all(inputImages.map(inputImageBlob))
+    let referenceIds: string[] = []
+    if (inputImageBlobs.length) {
+      referenceIds = await this.persistReferenceBlobs(inputImageBlobs)
+    } else if (Array.isArray(payload.reference_asset_ids) && payload.reference_asset_ids.length) {
+      const fromAssets: Blob[] = []
+      for (const aid of payload.reference_asset_ids.slice(0, MAX_INPUT_IMAGES)) {
+        const rec = await this.db.get('images', String(aid)) as StoredImage | undefined
+        if (rec?.blob && rec.blob.size) {
+          fromAssets.push(rec.blob)
+          referenceIds.push(rec.id)
+        }
+      }
+      inputImageBlobs = fromAssets
+    } else if (previousJob && Array.isArray(previousJob.reference_ids) && previousJob.reference_ids.length) {
+      const inheritedBlobs: Blob[] = []
+      for (const rid of previousJob.reference_ids) {
+        const rec = await this.db.get('images', String(rid)) as StoredImage | undefined
+        if (rec?.blob && rec.blob.size) {
+          inheritedBlobs.push(rec.blob)
+          referenceIds.push(rec.id)
+        }
+      }
+      inputImageBlobs = inheritedBlobs
+    }
+    const inferredPreset = imageSizePreset(requestedSize || size || 'auto')
+    const submittedAspectRatio = String(
+      payload.submitted_aspect_ratio
+      || payload.aspect_ratio
+      || geminiImageConfig.aspect_ratio
+      || previousJob?.submitted_aspect_ratio
+      || (inferredPreset.ratio !== 'auto' ? inferredPreset.ratio : '')
+      || '',
+    ).trim()
+    const submittedImageSize = String(
+      payload.submitted_image_size
+      || payload.image_size
+      || geminiImageConfig.image_size
+      || previousJob?.submitted_image_size
+      || (inferredPreset.resolution !== 'auto' ? inferredPreset.resolution : '')
+      || '',
+    ).trim()
+    const normalizedInputDataUrls = inputImages.length
+      ? inputImages
+      : (inputImageBlobs.length ? await Promise.all(inputImageBlobs.map((b) => this.blobToDataUrl(b))) : [])
     const normalizedPayload: Record<string, any> = {
       ...payload,
       protocol: modelProtocol,
       size: modelProtocol === 'gemini' ? '' : size,
       ...geminiImageConfig,
-      input_images: inputImages,
+      submitted_aspect_ratio: submittedAspectRatio,
+      submitted_image_size: submittedImageSize,
+      input_images: normalizedInputDataUrls,
       input_image_blobs: inputImageBlobs,
     }
     delete normalizedPayload.input_image
-    const continueJobId = String(payload.continue_job_id || '').trim()
-    const previousJob = continueJobId ? await this.db.get('jobs', continueJobId) as Record<string, any> | undefined : undefined
     const { result: previousResult, batches: previousBatches } = continuationState(previousJob)
     const createdAt = nowIso()
     const batch = {
@@ -1875,7 +1999,10 @@ class BrowserRuntime implements StudioRuntime {
       model,
       size: normalizedPayload.size,
       ...geminiImageConfig,
-      mode: inputImages.length ? 'image-to-image' : 'text-to-image',
+      submitted_aspect_ratio: submittedAspectRatio,
+      submitted_image_size: submittedImageSize,
+      reference_ids: referenceIds,
+      mode: inputImageBlobs.length ? 'image-to-image' : 'text-to-image',
       protocol: modelProtocol,
       connection_id: connection.id,
       connection_name: connection.name,
@@ -1901,6 +2028,9 @@ class BrowserRuntime implements StudioRuntime {
       mode: batch.mode,
       size: normalizedPayload.size,
       ...geminiImageConfig,
+      submitted_aspect_ratio: submittedAspectRatio,
+      submitted_image_size: submittedImageSize,
+      reference_ids: referenceIds,
       count,
       concurrency,
       progress: [],
@@ -1910,7 +2040,7 @@ class BrowserRuntime implements StudioRuntime {
     await this.db.put('jobs', job)
     this.activeJobs.add(job.id)
     void this.runJob(job.id, normalizedPayload, previousResult, previousBatches, batch).finally(() => this.activeJobs.delete(job.id))
-    return job
+    return this.hydrateJob(job)
   }
 
   private async createVideoJob(payload: Record<string, any>, model: string) {
@@ -2168,10 +2298,13 @@ class BrowserRuntime implements StudioRuntime {
             prompt: job.prompt,
             model: job.model,
             protocol: generated.protocol,
-            mode: payload.input_images?.length ? 'image-to-image' : 'text-to-image',
+            mode: payload.input_image_blobs?.length ? 'image-to-image' : 'text-to-image',
             remote_url: generated.remoteUrl || '',
             connection_id: batch.connection_id,
             connection_name: batch.connection_name,
+            ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
+            ...(batch.submitted_aspect_ratio ? { submitted_aspect_ratio: batch.submitted_aspect_ratio, aspect_ratio: batch.submitted_aspect_ratio } : {}),
+            ...(batch.submitted_image_size ? { submitted_image_size: batch.submitted_image_size } : {}),
             ...dimensions,
             duration_seconds: duration,
             job_id: jobId,
@@ -2183,6 +2316,7 @@ class BrowserRuntime implements StudioRuntime {
             index, status: 'success', duration_seconds: duration, attempts: generated.attempts,
             bytes: stored.bytes, width: stored.width, height: stored.height,
             remote_url: generated.remoteUrl || '',
+            ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
             output: name, id: imageId, created_at: stored.created_at,
           })
         } catch (error: any) {
@@ -2522,6 +2656,8 @@ class BrowserRuntime implements StudioRuntime {
       size: preset.value === 'auto' ? '1024x1024' : preset.value,
       aspect_ratio: validRatio,
       image_size: validRes,
+      submitted_aspect_ratio: validRatio,
+      submitted_image_size: validRes,
       output_format: outFmt,
       ...(outFmt === 'gif' ? {
         gif_only: true,

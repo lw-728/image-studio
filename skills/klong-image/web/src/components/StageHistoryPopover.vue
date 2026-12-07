@@ -109,16 +109,17 @@
               <div class="ka-hist-sub-row">
                 <span class="ka-hist-model">{{ item.model }}</span>
                 <span v-if="mediaType === 'image' && (item.count || 1) > 1">{{ item.count }}张</span>
+                <span v-if="(item.reference_count || 0) > 0">{{ item.reference_count }}图参考</span>
                 <span v-if="formatRelTime(item.updated_at || item.created_at)">{{ formatRelTime(item.updated_at || item.created_at) }}</span>
               </div>
             </div>
 
             <div class="ka-hist-actions" @click.stop>
               <button
-                v-if="item.prompt"
+                v-if="item.prompt || (item.reference_count || 0) > 0"
                 type="button"
                 class="ka-hist-icon-btn"
-                title="回填提示词与模型到左侧控制栏"
+                title="回填完整提示词、比例规格与原参考图"
                 @click="$emit('refill', item); isOpen = false"
               >
                 <Icon icon="lucide:corner-up-left" width="13" height="13" />
@@ -154,6 +155,10 @@ export interface HistoryRecordItem {
   updated_at?: string
   model: string
   prompt?: string
+  full_prompt?: string
+  submitted_aspect_ratio?: string
+  submitted_image_size?: string
+  reference_count?: number
   count: number
   succeeded?: number
   failed?: number
