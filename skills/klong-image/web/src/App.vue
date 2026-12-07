@@ -535,17 +535,28 @@
                     <Icon icon="lucide:upload" width="14" height="14" />
                     <span>上传</span>
                   </button>
-                  <button
+                  <div
                     v-for="img in boardImageAssets.slice(0, 10)"
                     :key="img.id"
-                    type="button"
-                    class="ka-ref-tile"
+                    role="button"
+                    tabindex="0"
+                    class="ka-ref-tile ka-picker-tile"
                     style="width: 46px; height: 46px; flex-shrink: 0"
                     :title="img.name"
                     @click="attachAgentAsset(img)"
+                    @keydown.enter.prevent="attachAgentAsset(img)"
                   >
                     <img :src="img.url" :alt="img.name" />
-                  </button>
+                    <button
+                      type="button"
+                      class="ka-ref-del"
+                      title="删除此引用图片"
+                      aria-label="删除此引用图片"
+                      @click.stop="deleteQuickReferenceAsset(img)"
+                    >
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
                 </div>
 
                 <div class="ka-composer-top">
@@ -785,17 +796,28 @@
                 </button>
               </div>
               <div v-if="imageAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
-                <button
+                <div
                   v-for="img in boardImageAssets.slice(0, 12)"
                   :key="img.id"
-                  type="button"
-                  class="ka-ref-tile"
-                  style="width: 46px; height: 46px; cursor: pointer"
+                  role="button"
+                  tabindex="0"
+                  class="ka-ref-tile ka-picker-tile"
+                  style="width: 46px; height: 46px"
                   :title="`追加「${img.name}」为参考图`"
                   @click="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
+                  @keydown.enter.prevent="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
                 >
                   <img :src="img.url" alt="" />
-                </button>
+                  <button
+                    type="button"
+                    class="ka-ref-del"
+                    title="删除此引用图片"
+                    aria-label="删除此引用图片"
+                    @click.stop="deleteQuickReferenceAsset(img)"
+                  >
+                    <Icon icon="lucide:x" width="10" height="10" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1383,17 +1405,28 @@
                   </button>
                 </div>
                 <div v-if="videoVideoAssetPickerOpen && boardVideoAssets.length" class="ka-ref-grid" style="padding: 6px; background: var(--st-bg); border-radius: 9px">
-                  <button
+                  <div
                     v-for="vid in boardVideoAssets.slice(0, 8)"
                     :key="vid.id"
-                    type="button"
-                    class="ka-ref-tile"
-                    style="width: 52px; height: 40px; cursor: pointer"
+                    role="button"
+                    tabindex="0"
+                    class="ka-ref-tile ka-picker-tile"
+                    style="width: 52px; height: 40px"
                     :title="`选用「${vid.name}」`"
                     @click="pickGalleryVideoForRef(vid, true)"
+                    @keydown.enter.prevent="pickGalleryVideoForRef(vid, true)"
                   >
                     <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
-                  </button>
+                    <button
+                      type="button"
+                      class="ka-ref-del"
+                      title="删除此引用视频"
+                      aria-label="删除此引用视频"
+                      @click.stop="deleteQuickReferenceAsset(vid)"
+                    >
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
                 </div>
                 <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
                   <input
@@ -1499,17 +1532,28 @@
               </div>
 
               <div v-if="videoAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="margin-top: -4px; padding: 8px; background: var(--st-inset); border-radius: 10px">
-                <button
+                <div
                   v-for="img in boardImageAssets.slice(0, 12)"
                   :key="img.id"
-                  type="button"
-                  class="ka-ref-tile"
-                  style="width: 46px; height: 46px; cursor: pointer"
+                  role="button"
+                  tabindex="0"
+                  class="ka-ref-tile ka-picker-tile"
+                  style="width: 46px; height: 46px"
                   :title="`点击追加「${img.name}」为参考图`"
                   @click="pickGalleryImageForVideo(img)"
+                  @keydown.enter.prevent="pickGalleryImageForVideo(img)"
                 >
                   <img :src="img.url" alt="" />
-                </button>
+                  <button
+                    type="button"
+                    class="ka-ref-del"
+                    title="删除此引用图片"
+                    aria-label="删除此引用图片"
+                    @click.stop="deleteQuickReferenceAsset(img)"
+                  >
+                    <Icon icon="lucide:x" width="10" height="10" />
+                  </button>
+                </div>
               </div>
 
               <div v-if="videoImageUrlOpen" style="display: flex; gap: 6px; margin-top: -4px">
@@ -1562,17 +1606,28 @@
                   </button>
                 </div>
                 <div v-if="videoVideoAssetPickerOpen && boardVideoAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
-                  <button
+                  <div
                     v-for="vid in boardVideoAssets.slice(0, 8)"
                     :key="vid.id"
-                    type="button"
-                    class="ka-ref-tile"
-                    style="width: 52px; height: 40px; cursor: pointer"
+                    role="button"
+                    tabindex="0"
+                    class="ka-ref-tile ka-picker-tile"
+                    style="width: 52px; height: 40px"
                     :title="`点击添加「${vid.name}」为参考视频`"
                     @click="pickGalleryVideoForRef(vid, false)"
+                    @keydown.enter.prevent="pickGalleryVideoForRef(vid, false)"
                   >
                     <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
-                  </button>
+                    <button
+                      type="button"
+                      class="ka-ref-del"
+                      title="删除此引用视频"
+                      aria-label="删除此引用视频"
+                      @click.stop="deleteQuickReferenceAsset(vid)"
+                    >
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
                 </div>
                 <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
                   <input
@@ -5707,6 +5762,40 @@ function attachAgentAsset(asset: Record<string, any>) {
 
 function removeAgentAsset(id: string) {
   agentAttachedAssets.value = agentAttachedAssets.value.filter((a) => a.id !== id)
+}
+
+async function deleteQuickReferenceAsset(asset: Record<string, any>) {
+  const id = String(asset?.id || '').trim()
+  if (!id) return
+  const isVid = asset?.media_type === 'video'
+  boardAssets.value = boardAssets.value.filter((item) => String(item.id) !== id)
+  galleryItems.value = galleryItems.value.filter((item) => String(item.id) !== id)
+  gallerySelectedIds.delete(id)
+  delete uploadedAgentAssets[id]
+  removeAgentAsset(id)
+  if (String(videoReferenceAsset.value?.id || '') === id) videoReferenceAsset.value = null
+  removeVideoRefGalleryImage(id)
+  removeVideoRefGalleryVideo(id)
+  if (!boardImageAssets.value.length) {
+    agentAssetPickerOpen.value = false
+    imageAssetPickerOpen.value = false
+    videoAssetPickerOpen.value = false
+  }
+  if (!boardVideoAssets.value.length) {
+    videoVideoAssetPickerOpen.value = false
+  }
+  try {
+    await api('/api/gallery/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', scope: 'ids', ids: [id], exclude_ids: [] }),
+    })
+    await Promise.all([loadBoardAssets(), loadStorage()])
+    showToast('success', isVid ? '已删除该引用视频' : '已删除该引用图片')
+  } catch (error: any) {
+    await loadBoardAssets()
+    showToast('error', error?.message || '删除引用失败')
+  }
 }
 
 function onAgentKeydown(event: KeyboardEvent) {

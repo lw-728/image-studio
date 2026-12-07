@@ -2087,15 +2087,51 @@ a {
 }
 .ka-ref-del {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 16px;
-  height: 16px;
+  top: 2px;
+  right: 2px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.78);
+  background: rgba(15, 17, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(4px);
   color: #fff;
   display: grid;
   place-items: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+.ka-ref-del:hover {
+  background: #ef4444;
+  border-color: rgba(255, 255, 255, 0.36);
+  transform: scale(1.08);
+}
+.ka-picker-tile {
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+.ka-picker-tile:hover {
+  border-color: var(--st-border-focus);
+}
+.ka-picker-tile .ka-ref-del {
+  opacity: 0;
+  transform: scale(0.78);
+  pointer-events: none;
+}
+.ka-picker-tile:hover .ka-ref-del,
+.ka-picker-tile:focus-within .ka-ref-del {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .ka-picker-tile .ka-ref-del {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
 }
 
 /* Visual Aspect Ratio Grid (12 Image Ratios / 6 Video Ratios) */
