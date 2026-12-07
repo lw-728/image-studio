@@ -11,7 +11,16 @@ export type VideoModelSpec = {
   default_seconds: number
   modes: string[]
   supports_reference_images: boolean
+  max_reference_images?: number
+  supports_reference_videos?: boolean
+  max_reference_videos?: number
+  supports_reference_audios?: boolean
+  max_reference_audios?: number
+  max_total_references?: number
   supports_last_frame?: boolean
+  supports_style?: boolean
+  supports_seed?: boolean
+  billing?: 'per_second' | 'per_request'
 }
 
 export type CatalogModelEntry = {
@@ -60,6 +69,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 30,
+    supports_reference_videos: true,
+    max_reference_videos: 10,
+    supports_reference_audios: true,
+    max_reference_audios: 10,
+    max_total_references: 50,
+    billing: 'per_second',
   },
   'seedance2.5-flash': {
     label: 'Seedance 2.5 Flash',
@@ -70,6 +86,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 30,
+    supports_reference_videos: true,
+    max_reference_videos: 10,
+    supports_reference_audios: true,
+    max_reference_audios: 10,
+    max_total_references: 50,
+    billing: 'per_second',
   },
   'seedance2.5-flash-fixed': {
     label: 'Seedance 2.5 Flash Fixed',
@@ -80,7 +103,14 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
     supports_last_frame: true,
+    billing: 'per_request',
   },
   'seedance2.0': {
     label: 'Seedance 2.0',
@@ -91,7 +121,14 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: true,
+    max_reference_videos: 3,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
     supports_last_frame: true,
+    billing: 'per_second',
   },
   'seedance2.0-fast': {
     label: 'Seedance 2.0 Fast',
@@ -102,6 +139,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: true,
+    max_reference_videos: 3,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
+    billing: 'per_second',
   },
   'seedance2.0-mini': {
     label: 'Seedance 2.0 Mini',
@@ -112,6 +156,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate', 'edit', 'extend'],
     supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: true,
+    max_reference_videos: 3,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
+    billing: 'per_second',
   },
   'grok-imagine-video-1.5': {
     label: 'Grok Imagine Video 1.5',
@@ -122,7 +173,14 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 6,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 14,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: false,
+    max_reference_audios: 0,
+    max_total_references: 14,
     supports_last_frame: true,
+    billing: 'per_second',
   },
   'wan-3.0': {
     label: 'Wan 3.0',
@@ -133,6 +191,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
+    billing: 'per_second',
   },
   'magi2': {
     label: 'MAGI-2',
@@ -143,6 +208,13 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
+    billing: 'per_request',
   },
   'minimax-h3': {
     label: 'MiniMax H3',
@@ -153,16 +225,32 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
+    supports_style: true,
+    supports_seed: true,
+    billing: 'per_second',
   },
   'muse-video': {
     label: 'Muse Video',
     resolutions: ['720p', '1080p'],
     ratios: ['16:9', '9:16'],
-    min_seconds: 4,
-    max_seconds: 10,
+    min_seconds: 1,
+    max_seconds: 30,
     default_seconds: 6,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: false,
+    max_reference_audios: 0,
+    max_total_references: 10,
+    billing: 'per_request',
   },
 }
 
@@ -215,9 +303,9 @@ export function imageModelProtocol(value: unknown): ImageModelProtocol | null {
 export function videoModelSpec(value: unknown): VideoModelSpec {
   const raw = String(value || '').trim()
   const model = raw.toLocaleLowerCase()
+  if (model in BUILTIN_VIDEO_SPECS) return BUILTIN_VIDEO_SPECS[model]
   const catalogHit = dynamicCatalog.get(model)
   if (catalogHit?.video_spec) return catalogHit.video_spec
-  if (model in BUILTIN_VIDEO_SPECS) return BUILTIN_VIDEO_SPECS[model]
   if (model.startsWith('seedance2.5')) return BUILTIN_VIDEO_SPECS['seedance2.5']
   if (model.startsWith('seedance')) return BUILTIN_VIDEO_SPECS['seedance2.0']
   if (model.startsWith('grok-imagine-video')) return BUILTIN_VIDEO_SPECS['grok-imagine-video-1.5']
@@ -231,6 +319,12 @@ export function videoModelSpec(value: unknown): VideoModelSpec {
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: false,
+    max_reference_audios: 0,
+    max_total_references: 10,
   }
 }
 

@@ -7,7 +7,7 @@
 <p align="center">面向创作者与开发者的开源 AI 多智能体 + 全系图像生成 + 全系视频生成 + 提示词库一体化工作台 &amp; Agent Skills。</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.1.2-111827" alt="Version v1.1.2" />
+  <img src="https://img.shields.io/badge/version-v1.2.0-111827" alt="Version v1.2.0" />
   <img src="https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Docker-Multi--Arch-2496ED?logo=docker&logoColor=white" alt="Docker Ready" />
@@ -29,7 +29,7 @@
 | :---: | :------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
 |  🤖   | 多智能体工作台 | 内置联网「小恐龙 Agent」，本地模式自动发现并桥接本机 **Codex**、**Claude Code / Claude Desktop**、**Google Antigravity**，同步模型与思考档位 |
 |  🎨   | 全系生图与精修 | 完整支持 **GPT Image 2 / 2.5 / 2.6**（含 **GIF 多帧动图**、**SVG 矢量图**、**Mask 局部蒙版**、`-exact` 精确像素）、**Seedream 5.5**、**Grok Imagine 2.0**、**Nano Banana** 与 **Gemini** |
-|  🎬   | 11 款视频模型  | 一套标准异步任务流通调 **Seedance 2.5 / 2.0 全系**（生成/编辑/延长/首尾帧）、**Grok Video 1.5**（1-15s + 14 图参考 + 首尾帧）、**Wan 3.0**、**MAGI-2**、**MiniMax H3**、**Muse Video** |
+|  🎬   | 11 款视频模型  | 一套标准异步任务流通调 **Seedance 2.5 / 2.0 全系**（生成/编辑/续拍延长/首尾帧/图+视频+音频多模态参考）、**Grok Video 1.5**（1-15s + 14 图参考 + 首尾帧）、**Wan 3.0**（图/视频/音频全模态）、**MAGI-2**（1080P 按次 + 全模态参考）、**MiniMax H3**（图+音频参考/文武戏风格/随机种子）、**Muse Video** |
 |  📚   | 精选提示词画廊 | 内置 1,700+ 多来源高质量提示词卡片，支持关键词检索、分类筛选、参考图预览以及一键带入生图台或 Agent 对话创作                             |
 |  🔒   | 双栖零串号架构 | **Docker / 云端托管**下访客密钥采用不可导出 Web Crypto 密钥加密隔离于各自浏览器 IndexedDB；**本机 Python 模式**解锁本地 CLI 桥接与共享图库 |
 |  ⚡   | 一键部署与热更 | 提供交互式命令行菜单脚本（一键安装 / 一键无缝升级），本机桌面模式自带 GitHub 版本检测与无损一键热更新                                  |
@@ -52,7 +52,7 @@
   <tr>
     <td width="50%" align="center">
       <img src="docs/img/studio-video.png" alt="全系视频生成工作台" />
-      <br /><sub><strong>视频放映台</strong> — 通调 Seedance 2.5 / Grok 1.5 / Wan 3.0 等 11 款模型，支持多参考图与首尾帧控制</sub>
+      <br /><sub><strong>视频放映台</strong> — 通调 Seedance 2.5 / Grok 1.5 / Wan 3.0 / MAGI-2 等 11 款模型，支持参考图、参考视频、参考音频、首尾帧与一键续拍编辑</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/img/studio-prompts.png" alt="精选提示词画廊" />

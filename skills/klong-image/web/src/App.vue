@@ -1285,85 +1285,30 @@
 
           <aside class="ka-control-card" aria-label="视频控制栏">
             <div class="ka-field">
-              <div class="ka-label">
+              <div class="ka-label" style="flex-wrap: wrap; gap: 6px">
                 <span>运镜与动作描述</span>
-                <button
-                  v-if="(videoForm.model.toLowerCase().includes('seedance') || videoForm.model.toLowerCase() === 'minimax-h3') && (videoReferenceAsset || videoLocalFiles.length)"
-                  type="button"
-                  class="ka-link"
-                  @click="insertVideoRefTag"
-                >
-                  {{ videoForm.model.toLowerCase() === 'minimax-h3' ? '+ 插入 <Picture 1>' : '+ 插入 @图1' }}
-                </button>
+                <div v-if="videoPromptRefTags.length" style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                  <button
+                    v-for="tag in videoPromptRefTags"
+                    :key="tag"
+                    type="button"
+                    class="ka-link"
+                    style="font-size: 11.5px"
+                    @click="insertVideoRefTag(tag)"
+                  >
+                    + {{ tag }}
+                  </button>
+                </div>
               </div>
               <textarea
                 v-model="videoForm.prompt"
                 class="ka-textarea"
-                :placeholder="isGrokSingleFirstFrame ? '描述运镜与动作（Grok 已传单张首帧时可留空直接生成）…' : '描述主体动作、镜头运动（推拉摇移 / 环绕）与光影氛围… (Cmd/Ctrl + Enter 生成)'"
-                @keydown.meta.enter.prevent="!videoSubmitting && canSubmitVideo && createVideoJob()"
-                @keydown.ctrl.enter.prevent="!videoSubmitting && canSubmitVideo && createVideoJob()"
+                :placeholder="isSeedanceEditOrExtend
+                  ? (videoForm.task_mode === 'extend' ? '描述从原视频结尾自然顺延的动作、镜头走向与氛围… (Cmd/Ctrl + Enter 生成)' : '描述对原视频画面的改写编辑要求（可用 @视频1 指代原视频）…')
+                  : (isGrokSingleFirstFrame ? '描述运镜与动作（Grok 首帧模式可留空直接生成）…' : '描述主体动作、镜头运动（推拉摇移 / 环绕）与光影氛围… (Cmd/Ctrl + Enter 生成)')"
+                @keydown.meta.enter.prevent="!isVideoBusy && canSubmitVideo && createVideoJob()"
+                @keydown.ctrl.enter.prevent="!isVideoBusy && canSubmitVideo && createVideoJob()"
               ></textarea>
-            </div>
-
-            <div class="ka-field-row" style="align-items: flex-start; gap: 12px">
-              <div class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label">
-                  <span>{{ videoLocalFiles.length > 1 ? `参考图 (${videoLocalFiles.length}/${maxVideoRefImages})` : '首帧 / 多参考图' }}</span>
-                  <button v-if="boardImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
-                    作品选图
-                  </button>
-                </div>
-                <input ref="videoFileInput" type="file" multiple accept="image/png,image/jpeg,image/webp" style="display: none" @change="onVideoFilePick" />
-                <div class="ka-ref-grid">
-                  <div v-if="videoReferenceAsset" class="ka-ref-tile">
-                    <img :src="videoReferenceAsset.url" alt="" />
-                    <button type="button" class="ka-ref-del" @click="videoReferenceAsset = null"><Icon icon="lucide:x" width="10" height="10" /></button>
-                  </div>
-                  <div v-for="vf in videoLocalFiles" :key="vf.id" class="ka-ref-tile">
-                    <img :src="vf.previewUrl" :alt="vf.name" />
-                    <button type="button" class="ka-ref-del" @click="removeVideoLocalFile(vf.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
-                  </div>
-                  <button
-                    v-if="(videoLocalFiles.length + (videoReferenceAsset ? 1 : 0)) < maxVideoRefImages"
-                    type="button"
-                    class="ka-ref-dash"
-                    :title="`上传首帧或多张参考图（当前模型最多 ${maxVideoRefImages} 张）`"
-                    @click="videoFileInput?.click()"
-                  >
-                    <Icon icon="lucide:plus" width="17" height="17" />
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="currentVideoSpec.supports_last_frame" class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label">
-                  <span>尾帧控制</span>
-                  <small style="font-weight: 400; color: var(--st-text-3)">可选</small>
-                </div>
-                <input ref="videoLastFrameInput" type="file" accept="image/png,image/jpeg,image/webp" style="display: none" @change="onVideoLastFramePick" />
-                <div class="ka-ref-grid">
-                  <div v-if="videoLastFramePreview" class="ka-ref-tile">
-                    <img :src="videoLastFramePreview" alt="尾帧" />
-                    <button type="button" class="ka-ref-del" @click="clearVideoLastFrame"><Icon icon="lucide:x" width="10" height="10" /></button>
-                  </div>
-                  <button v-else type="button" class="ka-ref-dash" title="上传尾帧过渡图 (last_frame)" @click="videoLastFrameInput?.click()">
-                    <Icon icon="lucide:plus" width="17" height="17" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="videoAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="margin-top: -4px">
-              <button
-                v-for="img in boardImageAssets.slice(0, 8)"
-                :key="img.id"
-                type="button"
-                class="ka-ref-tile"
-                style="width: 46px; height: 46px"
-                @click="clearVideoLocalFile(); videoReferenceAsset = img; videoAssetPickerOpen = false"
-              >
-                <img :src="img.url" alt="" />
-              </button>
             </div>
 
             <div class="ka-field">
@@ -1389,14 +1334,327 @@
             <div v-if="currentVideoSpec.modes.length > 1" class="ka-field">
               <div class="ka-label"><span>创作模式</span></div>
               <SegmentedTabs
-                v-model="videoForm.task_mode"
+                :model-value="videoForm.task_mode"
                 :options="videoTaskModeOptions"
                 variant="capsule"
                 size="sm"
                 block
                 aria-label="视频创作模式"
+                @update:model-value="onSwitchVideoTaskMode(String($event))"
               />
             </div>
+
+            <!-- Dedicated single-video source panel for Seedance edit / extend -->
+            <template v-if="isSeedanceEditOrExtend">
+              <div class="ka-field" style="padding: 10px 12px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 8px">
+                <div class="ka-label">
+                  <span>原视频素材 ({{ Math.min(1, totalVideoRefVideos) }}/1 必填)</span>
+                  <div style="display: inline-flex; align-items: center; gap: 10px">
+                    <button v-if="boardVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
+                      作品选视频
+                    </button>
+                    <button type="button" class="ka-link" @click="videoVideoUrlOpen = !videoVideoUrlOpen">
+                      视频链接
+                    </button>
+                  </div>
+                </div>
+                <input ref="videoRefVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" style="display: none" @change="onVideoRefVideoPick" />
+                <div class="ka-ref-grid">
+                  <div v-for="gv in videoRefGalleryVideos.slice(0, 1)" :key="`gv-${gv.id}`" class="ka-ref-tile" :title="gv.name || '作品视频'">
+                    <video :src="gv.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefGalleryVideo(gv.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <div v-for="lv in videoRefVideos.slice(0, 1)" :key="lv.id" class="ka-ref-tile" :title="lv.name">
+                    <video :src="lv.previewUrl" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefLocalVideo(lv.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <div v-for="(vu, vIdx) in videoRefVideoUrls.slice(0, 1)" :key="`vu-${vIdx}`" class="ka-ref-tile" :title="vu" style="display: grid; place-items: center; background: var(--st-surface); font-size: 10px; color: var(--st-text-2); padding: 4px; text-align: center">
+                    <Icon icon="lucide:film" width="16" height="16" />
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefVideoUrl(vIdx)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <button
+                    v-if="totalVideoRefVideos < 1"
+                    type="button"
+                    class="ka-ref-dash"
+                    title="上传本地原视频 (.mp4 / .mov / .webm，上限 100MB)"
+                    @click="videoRefVideoInput?.click()"
+                  >
+                    <Icon icon="lucide:video" width="17" height="17" />
+                  </button>
+                </div>
+                <div v-if="videoVideoAssetPickerOpen && boardVideoAssets.length" class="ka-ref-grid" style="padding: 6px; background: var(--st-bg); border-radius: 9px">
+                  <button
+                    v-for="vid in boardVideoAssets.slice(0, 8)"
+                    :key="vid.id"
+                    type="button"
+                    class="ka-ref-tile"
+                    style="width: 52px; height: 40px; cursor: pointer"
+                    :title="`选用「${vid.name}」`"
+                    @click="pickGalleryVideoForRef(vid, true)"
+                  >
+                    <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                  </button>
+                </div>
+                <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
+                  <input
+                    v-model="videoVideoUrlDraft"
+                    type="url"
+                    class="ka-input"
+                    style="height: 30px; font-size: 12px"
+                    placeholder="粘贴公网 https://...mp4 视频链接"
+                    @keydown.enter.prevent="addVideoRefVideoUrl(true)"
+                  />
+                  <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefVideoUrl(true)">填入</button>
+                </div>
+                <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.45">
+                  {{ videoForm.task_mode === 'extend' ? '续拍延长：仅传 1 段原视频（不可混传图片/音频），按下方时长从结尾续拍，清晰度最高 720p。' : '视频编辑：仅传 1 段原视频（不可混传图片/音频），建议时长填原片秒数，清晰度最高 720p。' }}
+                </small>
+              </div>
+            </template>
+
+            <!-- Multimodal references in standard generate mode -->
+            <template v-else>
+              <div class="ka-field-row" style="align-items: flex-start; gap: 12px">
+                <div class="ka-field" style="flex: 1; min-width: 0">
+                  <div class="ka-label">
+                    <span>{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 多参考图' }}</span>
+                    <div style="display: inline-flex; align-items: center; gap: 8px">
+                      <button v-if="boardImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
+                        作品选图
+                      </button>
+                      <button type="button" class="ka-link" @click="videoImageUrlOpen = !videoImageUrlOpen">
+                        链接
+                      </button>
+                    </div>
+                  </div>
+                  <input ref="videoFileInput" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" style="display: none" @change="onVideoFilePick" />
+                  <div class="ka-ref-grid">
+                    <div v-if="videoReferenceAsset" class="ka-ref-tile" :title="videoReferenceAsset.name || '作品参考图'">
+                      <img :src="videoReferenceAsset.url" alt="" />
+                      <button type="button" class="ka-ref-del" @click="videoReferenceAsset = null"><Icon icon="lucide:x" width="10" height="10" /></button>
+                    </div>
+                    <div v-for="gi in videoRefGalleryImages" :key="`gi-${gi.id}`" class="ka-ref-tile" :title="gi.name || '作品参考图'">
+                      <img :src="gi.url" alt="" />
+                      <button type="button" class="ka-ref-del" @click="removeVideoRefGalleryImage(gi.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                    </div>
+                    <div v-for="vf in videoLocalFiles" :key="vf.id" class="ka-ref-tile" :title="vf.name">
+                      <img :src="vf.previewUrl" :alt="vf.name" />
+                      <button type="button" class="ka-ref-del" @click="removeVideoLocalFile(vf.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                    </div>
+                    <div v-for="(iu, iIdx) in videoRefImageUrls" :key="`iu-${iIdx}`" class="ka-ref-tile" :title="iu">
+                      <img :src="iu" alt="URL" referrerpolicy="no-referrer" />
+                      <button type="button" class="ka-ref-del" @click="removeVideoRefImageUrl(iIdx)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                    </div>
+                    <button
+                      v-if="totalVideoRefImages < maxVideoRefImages && totalVideoAllRefs < maxTotalVideoRefs"
+                      type="button"
+                      class="ka-ref-dash"
+                      :title="`上传首帧或多张参考图（当前模型最多 ${maxVideoRefImages} 张，单张上限 30MB）`"
+                      @click="videoFileInput?.click()"
+                    >
+                      <Icon icon="lucide:plus" width="17" height="17" />
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="currentVideoSpec.supports_last_frame && !totalVideoRefVideos && !totalVideoRefAudios" class="ka-field" style="flex: 0 0 92px; min-width: 0">
+                  <div class="ka-label">
+                    <span>尾帧控制</span>
+                  </div>
+                  <input ref="videoLastFrameInput" type="file" accept="image/png,image/jpeg,image/webp" style="display: none" @change="onVideoLastFramePick" />
+                  <div class="ka-ref-grid">
+                    <div v-if="videoLastFramePreview" class="ka-ref-tile">
+                      <img :src="videoLastFramePreview" alt="尾帧" />
+                      <button type="button" class="ka-ref-del" @click="clearVideoLastFrame"><Icon icon="lucide:x" width="10" height="10" /></button>
+                    </div>
+                    <button v-else type="button" class="ka-ref-dash" title="上传尾帧过渡图 (last_frame)" @click="videoLastFrameInput?.click()">
+                      <Icon icon="lucide:plus" width="17" height="17" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' && totalVideoRefImages === 1 && !videoLastFramePreview" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: -4px">
+                <small style="font-size: 11.5px; color: var(--st-text-3)">单图用途：</small>
+                <div style="display: inline-flex; gap: 6px">
+                  <button
+                    type="button"
+                    class="ka-filter-pill"
+                    style="height: 24px; padding: 0 9px; font-size: 11.5px"
+                    :class="{ active: videoForm.grok_ref_mode !== 'reference' }"
+                    @click="videoForm.grok_ref_mode = 'first_frame'"
+                  >
+                    首帧起始 (可免词/1080p)
+                  </button>
+                  <button
+                    type="button"
+                    class="ka-filter-pill"
+                    style="height: 24px; padding: 0 9px; font-size: 11.5px"
+                    :class="{ active: videoForm.grok_ref_mode === 'reference' }"
+                    @click="videoForm.grok_ref_mode = 'reference'; if (videoForm.resolution === '1080p') videoForm.resolution = '720p'"
+                  >
+                    主体参考 (最高720p)
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="videoAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="margin-top: -4px; padding: 8px; background: var(--st-inset); border-radius: 10px">
+                <button
+                  v-for="img in boardImageAssets.slice(0, 12)"
+                  :key="img.id"
+                  type="button"
+                  class="ka-ref-tile"
+                  style="width: 46px; height: 46px; cursor: pointer"
+                  :title="`点击追加「${img.name}」为参考图`"
+                  @click="pickGalleryImageForVideo(img)"
+                >
+                  <img :src="img.url" alt="" />
+                </button>
+              </div>
+
+              <div v-if="videoImageUrlOpen" style="display: flex; gap: 6px; margin-top: -4px">
+                <input
+                  v-model="videoImageUrlDraft"
+                  type="url"
+                  class="ka-input"
+                  style="height: 30px; font-size: 12px"
+                  placeholder="粘贴公网 https://... 参考图链接"
+                  @keydown.enter.prevent="addVideoRefImageUrl"
+                />
+                <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefImageUrl">添加</button>
+              </div>
+
+              <!-- Reference Videos (Seedance x6, Wan 3.0, MAGI-2) -->
+              <div v-if="currentVideoSpec.supports_reference_videos && !videoLastFramePreview" class="ka-field">
+                <div class="ka-label">
+                  <span>{{ totalVideoRefVideos > 0 ? `参考视频 (${totalVideoRefVideos}/${maxVideoRefVideos})` : `参考视频 (最多 ${maxVideoRefVideos} 段)` }}</span>
+                  <div style="display: inline-flex; align-items: center; gap: 10px">
+                    <button v-if="boardVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
+                      作品选视频
+                    </button>
+                    <button type="button" class="ka-link" @click="videoVideoUrlOpen = !videoVideoUrlOpen">
+                      视频链接
+                    </button>
+                  </div>
+                </div>
+                <input ref="videoRefVideoInput" type="file" multiple accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" style="display: none" @change="onVideoRefVideoPick" />
+                <div class="ka-ref-grid">
+                  <div v-for="gv in videoRefGalleryVideos" :key="`gv-${gv.id}`" class="ka-ref-tile" :title="gv.name || '作品参考视频'">
+                    <video :src="gv.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefGalleryVideo(gv.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <div v-for="lv in videoRefVideos" :key="lv.id" class="ka-ref-tile" :title="lv.name">
+                    <video :src="lv.previewUrl" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefLocalVideo(lv.id)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <div v-for="(vu, vIdx) in videoRefVideoUrls" :key="`vu-${vIdx}`" class="ka-ref-tile" :title="vu" style="display: grid; place-items: center; background: var(--st-inset); font-size: 10px; color: var(--st-text-2)">
+                    <Icon icon="lucide:film" width="16" height="16" />
+                    <button type="button" class="ka-ref-del" @click="removeVideoRefVideoUrl(vIdx)"><Icon icon="lucide:x" width="10" height="10" /></button>
+                  </div>
+                  <button
+                    v-if="totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs"
+                    type="button"
+                    class="ka-ref-dash"
+                    :title="`上传本地参考视频 (.mp4 / .mov / .webm，单段上限 100MB，最多 ${maxVideoRefVideos} 段)`"
+                    @click="videoRefVideoInput?.click()"
+                  >
+                    <Icon icon="lucide:video" width="17" height="17" />
+                  </button>
+                </div>
+                <div v-if="videoVideoAssetPickerOpen && boardVideoAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
+                  <button
+                    v-for="vid in boardVideoAssets.slice(0, 8)"
+                    :key="vid.id"
+                    type="button"
+                    class="ka-ref-tile"
+                    style="width: 52px; height: 40px; cursor: pointer"
+                    :title="`点击添加「${vid.name}」为参考视频`"
+                    @click="pickGalleryVideoForRef(vid, false)"
+                  >
+                    <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                  </button>
+                </div>
+                <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
+                  <input
+                    v-model="videoVideoUrlDraft"
+                    type="url"
+                    class="ka-input"
+                    style="height: 30px; font-size: 12px"
+                    placeholder="粘贴公网 https://...mp4 参考视频链接"
+                    @keydown.enter.prevent="addVideoRefVideoUrl(false)"
+                  />
+                  <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefVideoUrl(false)">添加</button>
+                </div>
+              </div>
+
+              <!-- Reference Audios (Seedance x6, Wan 3.0, MAGI-2, MiniMax H3) -->
+              <div v-if="currentVideoSpec.supports_reference_audios && !videoLastFramePreview" class="ka-field">
+                <div class="ka-label">
+                  <span>{{ totalVideoRefAudios > 0 ? `参考音频 (${totalVideoRefAudios}/${maxVideoRefAudios})` : `参考音频 (最多 ${maxVideoRefAudios} 段)` }}</span>
+                  <button type="button" class="ka-link" @click="videoAudioUrlOpen = !videoAudioUrlOpen">
+                    音频链接
+                  </button>
+                </div>
+                <input ref="videoRefAudioInput" type="file" multiple accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,.mp3,.wav,.m4a,.aac,.ogg,.flac" style="display: none" @change="onVideoRefAudioPick" />
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+                  <span
+                    v-for="la in videoRefAudios"
+                    :key="la.id"
+                    class="ka-pill"
+                    style="display: inline-flex; align-items: center; gap: 5px; max-width: 180px; padding-right: 4px"
+                    :title="la.name"
+                  >
+                    <Icon icon="lucide:music" width="12" height="12" style="flex-shrink: 0" />
+                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ la.name }}</span>
+                    <button type="button" class="ka-icon-btn" style="width: 16px; height: 16px" @click="removeVideoRefLocalAudio(la.id)">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                  <span
+                    v-for="(au, aIdx) in videoRefAudioUrls"
+                    :key="`au-${aIdx}`"
+                    class="ka-pill"
+                    style="display: inline-flex; align-items: center; gap: 5px; max-width: 180px; padding-right: 4px"
+                    :title="au"
+                  >
+                    <Icon icon="lucide:link" width="11" height="11" style="flex-shrink: 0" />
+                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">音频 {{ aIdx + 1 }}</span>
+                    <button type="button" class="ka-icon-btn" style="width: 16px; height: 16px" @click="removeVideoRefAudioUrl(aIdx)">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                  <button
+                    v-if="totalVideoRefAudios < maxVideoRefAudios && totalVideoAllRefs < maxTotalVideoRefs"
+                    type="button"
+                    class="ka-btn sm"
+                    style="height: 28px; font-size: 12px"
+                    :title="`上传本地参考音频 (.mp3 / .wav / .m4a，单段上限 20MB，最多 ${maxVideoRefAudios} 段)`"
+                    @click="videoRefAudioInput?.click()"
+                  >
+                    <Icon icon="lucide:music" width="13" height="13" />
+                    <span>上传音频</span>
+                  </button>
+                </div>
+                <div v-if="videoAudioUrlOpen" style="display: flex; gap: 6px">
+                  <input
+                    v-model="videoAudioUrlDraft"
+                    type="url"
+                    class="ka-input"
+                    style="height: 30px; font-size: 12px"
+                    placeholder="粘贴公网 https://...mp3/.wav 音频链接"
+                    @keydown.enter.prevent="addVideoRefAudioUrl"
+                  />
+                  <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefAudioUrl">添加</button>
+                </div>
+              </div>
+
+              <small
+                v-if="!currentVideoSpec.supports_reference_videos && videoForm.model"
+                style="font-size: 11.5px; color: var(--st-text-3); margin-top: -4px; line-height: 1.4"
+              >
+                当前模型不支持参考视频；切换 Seedance / Wan 3.0 / MAGI-2 可上传参考视频{{ currentVideoSpec.supports_reference_audios ? '' : '与音频' }}。
+              </small>
+            </template>
 
             <div v-if="videoForm.model.toLowerCase() === 'minimax-h3'" class="ka-field">
               <div class="ka-label"><span>镜头戏剧风格</span></div>
@@ -1408,6 +1666,35 @@
                 block
                 aria-label="MiniMax H3 风格"
               />
+              <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px">
+                <input
+                  v-model="videoForm.seed"
+                  type="number"
+                  min="0"
+                  max="2147483647"
+                  class="ka-input"
+                  style="height: 30px; font-size: 12px"
+                  placeholder="随机种子 Seed (可选，0 - 2147483647)"
+                />
+                <button
+                  type="button"
+                  class="ka-btn sm"
+                  style="height: 30px; flex-shrink: 0"
+                  title="随机生成一个固定种子"
+                  @click="videoForm.seed = String(Math.floor(Math.random() * 2147483647))"
+                >
+                  随机
+                </button>
+                <button
+                  v-if="videoForm.seed !== ''"
+                  type="button"
+                  class="ka-btn sm"
+                  style="height: 30px; flex-shrink: 0"
+                  @click="videoForm.seed = ''"
+                >
+                  清空
+                </button>
+              </div>
             </div>
 
             <div class="ka-field">
@@ -1431,10 +1718,10 @@
               <div class="ka-label">
                 <span>视频清晰度</span>
                 <small
-                  v-if="videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' && (videoLastFramePreview || (videoLocalFiles.length + (videoReferenceAsset ? 1 : 0)) > 1)"
+                  v-if="videoResolutionCapHint"
                   style="font-weight: 400; color: var(--st-text-3)"
                 >
-                  首尾帧/多参考最高 720p
+                  {{ videoResolutionCapHint }}
                 </small>
               </div>
               <SegmentedTabs
@@ -1449,7 +1736,7 @@
 
             <div class="ka-field">
               <div class="ka-label">
-                <span>镜头时长</span>
+                <span>{{ videoForm.task_mode === 'extend' ? '续拍新增时长' : '镜头时长' }}</span>
                 <div style="display: inline-flex; align-items: center; gap: 5px; font-weight: 400; color: var(--st-text-3)">
                   <input
                     v-model.number="videoForm.seconds"
@@ -1487,7 +1774,9 @@
                     ? (extractJobProgressPercent(videoJob) > 0
                         ? `云端渲染 ${extractJobProgressPercent(videoJob)}% (${videoElapsed}s)`
                         : `异步渲染中 (${videoElapsed}s)`)
-                    : '生成视频'
+                    : (isSeedanceEditOrExtend && totalVideoRefVideos !== 1
+                        ? '请先选入 1 段原视频'
+                        : (videoForm.task_mode === 'extend' ? '提交续拍延长' : (videoForm.task_mode === 'edit' ? '提交视频编辑' : '生成视频')))
                 }}
               </span>
             </button>
@@ -1516,6 +1805,15 @@
                   @delete="deleteHistoryJobItem"
                   @delete-many="deleteHistoryJobIds"
                 />
+                <button
+                  v-if="activeStageVideoAsset"
+                  type="button"
+                  class="ka-btn sm"
+                  title="以当前成片作为原视频继续续拍延长 (Seedance)"
+                  @click="sendVideoAssetToWorkbench(activeStageVideoAsset, 'extend')"
+                >
+                  续拍延长
+                </button>
                 <a v-if="videoDownloadUrl" :href="videoDownloadUrl" download class="ka-btn sm primary">下载 MP4</a>
                 <button v-if="videoJob" type="button" class="ka-btn sm" @click="resetVideoCreation">新建</button>
               </div>
@@ -1592,6 +1890,16 @@
                       <button type="button" class="ka-dock-btn" title="带入左侧复用该视频提示词" @click="reuseVideoAssetPrompt(vid)">
                         <Icon icon="lucide:sparkles" width="13" height="13" />
                         <span>同款词</span>
+                      </button>
+                      <span class="ka-dock-sep" aria-hidden="true"></span>
+                      <button type="button" class="ka-dock-btn" title="设为参考视频或续拍延长" @click="sendVideoAssetToWorkbench(vid, 'extend')">
+                        <Icon icon="lucide:fast-forward" width="13" height="13" />
+                        <span>续拍</span>
+                      </button>
+                      <span class="ka-dock-sep" aria-hidden="true"></span>
+                      <button type="button" class="ka-dock-btn" title="作为运镜/动作参考视频" @click="sendVideoAssetToWorkbench(vid, 'generate')">
+                        <Icon icon="lucide:video" width="13" height="13" />
+                        <span>参考</span>
                       </button>
                       <span class="ka-dock-sep" aria-hidden="true"></span>
                       <a :href="downloadHref(vid.url)" :download="vid.name" class="ka-dock-btn" title="下载视频">
@@ -1916,6 +2224,23 @@
                 <button v-else type="button" class="ka-btn primary" @click="applyPromptFromViewer()">
                   <Icon icon="lucide:sparkles" width="14" height="14" />带入提示词与参考图做同款
                 </button>
+              </template>
+              <template v-else-if="imageViewerSource === 'gallery'">
+                <button type="button" class="ka-btn primary" @click="sendVideoAssetToWorkbench(selectedImage, 'extend')">
+                  <Icon icon="lucide:fast-forward" width="14" height="14" />
+                  <span>续拍延长此视频 (Seedance)</span>
+                </button>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                  <button type="button" class="ka-btn" style="flex: 1" @click="sendVideoAssetToWorkbench(selectedImage, 'edit')">
+                    <Icon icon="lucide:film" width="14" height="14" />视频编辑
+                  </button>
+                  <button type="button" class="ka-btn" style="flex: 1" @click="sendVideoAssetToWorkbench(selectedImage, 'generate')">
+                    <Icon icon="lucide:video" width="14" height="14" />设为参考视频
+                  </button>
+                  <button v-if="selectedImage.prompt" type="button" class="ka-btn" style="flex: 1" @click="reuseVideoAssetPrompt(selectedImage); closeImageViewer(); void switchView('video')">
+                    <Icon icon="lucide:sparkles" width="14" height="14" />复用提示词
+                  </button>
+                </div>
               </template>
               <div v-if="imageViewerSource === 'gallery'" style="display: flex; gap: 8px">
                 <a :href="viewerDownloadUrl" :download="selectedImage.name" class="ka-btn" :class="{ primary: !selectedImage.prompt && !selectedImage.references?.length }" style="flex: 1">
@@ -2298,12 +2623,18 @@ const imageFileInput = ref<HTMLInputElement | null>(null)
 const maskFileInput = ref<HTMLInputElement | null>(null)
 const videoFileInput = ref<HTMLInputElement | null>(null)
 const videoLastFrameInput = ref<HTMLInputElement | null>(null)
+const videoRefVideoInput = ref<HTMLInputElement | null>(null)
+const videoRefAudioInput = ref<HTMLInputElement | null>(null)
 const agentAssetPickerOpen = ref(false)
 const agentDragOver = ref(false)
 const uploadingAgentImage = ref(false)
 const uploadedAgentAssets = reactive<Record<string, Record<string, any>>>({})
 const imageAssetPickerOpen = ref(false)
 const videoAssetPickerOpen = ref(false)
+const videoVideoAssetPickerOpen = ref(false)
+const videoImageUrlOpen = ref(false)
+const videoVideoUrlOpen = ref(false)
+const videoAudioUrlOpen = ref(false)
 
 const initialSidebarOpen = (() => {
   try {
@@ -2525,6 +2856,7 @@ const startedAt = ref(0)
 const elapsed = ref(0)
 
 // Video
+type LocalMediaClip = { id: string; name: string; file: File; previewUrl: string }
 const videoForm = reactive({
   prompt: '',
   connection_id: '',
@@ -2533,12 +2865,24 @@ const videoForm = reactive({
   resolution: '720p',
   seconds: 5,
   task_mode: 'generate',
+  grok_ref_mode: 'first_frame' as 'first_frame' | 'reference',
   style: 1,
+  seed: '',
   filename: 'video',
   reference_url: '',
 })
 const videoReferenceAsset = ref<Record<string, any> | null>(null)
+const videoRefGalleryImages = ref<Record<string, any>[]>([])
+const videoRefImageUrls = ref<string[]>([])
+const videoImageUrlDraft = ref('')
 const videoLocalFiles = ref<ReferenceImage[]>([])
+const videoRefVideos = ref<LocalMediaClip[]>([])
+const videoRefGalleryVideos = ref<Record<string, any>[]>([])
+const videoRefVideoUrls = ref<string[]>([])
+const videoVideoUrlDraft = ref('')
+const videoRefAudios = ref<LocalMediaClip[]>([])
+const videoRefAudioUrls = ref<string[]>([])
+const videoAudioUrlDraft = ref('')
 const videoLastFrameFile = ref<File | null>(null)
 const videoLastFramePreview = ref('')
 const videoJob = ref<Job | null>(null)
@@ -2678,18 +3022,73 @@ const videoTaskModeOptions = computed<TabOption<string>[]>(() => {
   return currentVideoSpec.value.modes.map((m) => ({ value: m, label: labelMap[m] || m }))
 })
 
-const maxVideoRefImages = computed(() => {
+const maxVideoRefImages = computed(() => currentVideoSpec.value.max_reference_images ?? 10)
+const maxVideoRefVideos = computed(() => currentVideoSpec.value.max_reference_videos ?? 0)
+const maxVideoRefAudios = computed(() => currentVideoSpec.value.max_reference_audios ?? 0)
+const maxTotalVideoRefs = computed(() => currentVideoSpec.value.max_total_references ?? 20)
+
+const isSeedanceEditOrExtend = computed(() => (
+  String(videoForm.model || '').toLowerCase().startsWith('seedance')
+  && (videoForm.task_mode === 'edit' || videoForm.task_mode === 'extend')
+))
+
+const totalVideoRefImages = computed(() => (
+  (videoReferenceAsset.value ? 1 : 0)
+  + videoRefGalleryImages.value.length
+  + videoLocalFiles.value.length
+  + videoRefImageUrls.value.length
+))
+const totalVideoRefVideos = computed(() => (
+  videoRefGalleryVideos.value.length
+  + videoRefVideos.value.length
+  + videoRefVideoUrls.value.length
+))
+const totalVideoRefAudios = computed(() => (
+  videoRefAudios.value.length
+  + videoRefAudioUrls.value.length
+))
+const totalVideoAllRefs = computed(() => (
+  totalVideoRefImages.value + totalVideoRefVideos.value + totalVideoRefAudios.value
+))
+
+const videoPromptRefTags = computed<string[]>(() => {
   const low = String(videoForm.model || '').toLowerCase()
-  if (low === 'grok-imagine-video-1.5') return 14
-  if (low === 'seedance2.5' || low === 'seedance2.5-flash') return 16
-  if (low.startsWith('seedance2.0') || low === 'minimax-h3') return 9
-  return 10
+  const tags: string[] = []
+  if (low.startsWith('seedance')) {
+    if (isSeedanceEditOrExtend.value) {
+      if (totalVideoRefVideos.value > 0) tags.push('@视频1')
+      return tags
+    }
+    for (let i = 1; i <= Math.min(3, totalVideoRefImages.value); i += 1) tags.push(`@图${i}`)
+    for (let i = 1; i <= Math.min(2, totalVideoRefVideos.value); i += 1) tags.push(`@视频${i}`)
+    for (let i = 1; i <= Math.min(2, totalVideoRefAudios.value); i += 1) tags.push(`@音频${i}`)
+  } else if (low === 'minimax-h3') {
+    for (let i = 1; i <= Math.min(3, totalVideoRefImages.value); i += 1) tags.push(`<Picture ${i}>`)
+    for (let i = 1; i <= Math.min(2, totalVideoRefAudios.value); i += 1) tags.push(`<Audio ${i}>`)
+  }
+  return tags
 })
 
-const isGrokSingleFirstFrame = computed(() => {
-  const totalRefs = videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)
-  return String(videoForm.model || '').toLowerCase() === 'grok-imagine-video-1.5' && totalRefs === 1 && !videoLastFrameFile.value
+const activeStageVideoAsset = computed<Record<string, any> | null>(() => {
+  const vidId = videoJob.value?.result?.videos?.[0]?.id
+  if (vidId) {
+    const match = boardVideoAssets.value.find((item) => String(item.id) === String(vidId))
+    if (match) return match
+  }
+  const url = videoJob.value?.result?.videos?.[0]?.url
+  if (url) {
+    const byUrl = boardVideoAssets.value.find((item) => item.url === url)
+    if (byUrl) return byUrl
+  }
+  return null
 })
+
+const isGrokSingleFirstFrame = computed(() => (
+  String(videoForm.model || '').toLowerCase() === 'grok-imagine-video-1.5'
+  && totalVideoRefImages.value === 1
+  && !videoLastFrameFile.value
+  && videoForm.grok_ref_mode !== 'reference'
+))
 
 const isImageJobRunning = computed(() => (
   Boolean(job.value && ['queued', 'running'].includes(String(job.value.status || '')))
@@ -2701,16 +3100,34 @@ const isVideoJobRunning = computed(() => (
 ))
 const isVideoBusy = computed(() => videoSubmitting.value || isVideoJobRunning.value)
 
-const canSubmitVideo = computed(() => (
-  Boolean(videoForm.prompt.trim()) || isGrokSingleFirstFrame.value
-))
+const canSubmitVideo = computed(() => {
+  if (isSeedanceEditOrExtend.value) {
+    return Boolean(videoForm.prompt.trim()) && totalVideoRefVideos.value >= 1
+  }
+  return Boolean(videoForm.prompt.trim()) || isGrokSingleFirstFrame.value
+})
+
+const videoResolutionCapHint = computed(() => {
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'grok-imagine-video-1.5' && (videoLastFramePreview.value || totalVideoRefImages.value > 1 || (totalVideoRefImages.value === 1 && videoForm.grok_ref_mode === 'reference'))) {
+    return '首尾帧/主体参考最高 720p'
+  }
+  if (low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0) && currentVideoSpec.value.resolutions.some((r) => r === '1080p' || r === '4k')) {
+    return '参考视频/编辑延长最高 720p'
+  }
+  return ''
+})
 
 const videoResolutionTabOptions = computed<TabOption<string>[]>(() => {
   const low = String(videoForm.model || '').toLowerCase()
-  const totalRefs = videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)
-  const grokNeeds720Max = low === 'grok-imagine-video-1.5' && (Boolean(videoLastFrameFile.value) || totalRefs > 1)
+  const grokNeeds720Max = low === 'grok-imagine-video-1.5' && (
+    Boolean(videoLastFrameFile.value)
+    || totalVideoRefImages.value > 1
+    || (totalVideoRefImages.value === 1 && videoForm.grok_ref_mode === 'reference')
+  )
+  const seedanceNeeds720Max = low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0)
   return currentVideoSpec.value.resolutions
-    .filter((res) => !(grokNeeds720Max && res === '1080p'))
+    .filter((res) => !(grokNeeds720Max && res === '1080p') && !(seedanceNeeds720Max && (res === '1080p' || res === '4k')))
     .map((res) => ({ value: res, label: res }))
 })
 
@@ -4404,10 +4821,82 @@ function clearVideoLocalFile() {
   videoLocalFiles.value = []
 }
 
+function clearVideoRefVideos() {
+  videoRefVideos.value.forEach((item) => URL.revokeObjectURL(item.previewUrl))
+  videoRefVideos.value = []
+  videoRefGalleryVideos.value = []
+  videoRefVideoUrls.value = []
+  videoVideoUrlDraft.value = ''
+}
+
+function clearVideoRefAudios() {
+  videoRefAudios.value.forEach((item) => URL.revokeObjectURL(item.previewUrl))
+  videoRefAudios.value = []
+  videoRefAudioUrls.value = []
+  videoAudioUrlDraft.value = ''
+}
+
 function removeVideoLocalFile(id: string) {
   const found = videoLocalFiles.value.find((i) => i.id === id)
   if (found) URL.revokeObjectURL(found.previewUrl)
   videoLocalFiles.value = videoLocalFiles.value.filter((i) => i.id !== id)
+}
+
+function removeVideoRefGalleryImage(id: string) {
+  videoRefGalleryImages.value = videoRefGalleryImages.value.filter((i) => String(i.id) !== String(id))
+}
+
+function removeVideoRefImageUrl(idx: number) {
+  videoRefImageUrls.value.splice(idx, 1)
+}
+
+function addVideoRefImageUrl() {
+  const u = videoImageUrlDraft.value.trim()
+  if (!/^https?:\/\/\S+/i.test(u)) {
+    showToast('warning', '请输入以 http:// 或 https:// 开头的图片链接')
+    return
+  }
+  if (totalVideoRefImages.value >= maxVideoRefImages.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
+    showToast('warning', `当前模型最多支持 ${maxVideoRefImages.value} 张参考图`)
+    return
+  }
+  videoRefImageUrls.value.push(u)
+  videoImageUrlDraft.value = ''
+  videoImageUrlOpen.value = false
+  enforceVideoResolutionCaps()
+}
+
+function pickGalleryImageForVideo(img: Record<string, any>) {
+  if (!img?.id) return
+  if (videoReferenceAsset.value?.id === img.id || videoRefGalleryImages.value.some((x) => x.id === img.id)) {
+    videoAssetPickerOpen.value = false
+    return
+  }
+  if (totalVideoRefImages.value >= maxVideoRefImages.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
+    showToast('warning', `当前模型最多支持 ${maxVideoRefImages.value} 张参考图`)
+    return
+  }
+  if (!videoReferenceAsset.value && !videoRefGalleryImages.value.length && !videoLocalFiles.value.length) {
+    videoReferenceAsset.value = img
+  } else {
+    videoRefGalleryImages.value.push(img)
+  }
+  videoAssetPickerOpen.value = false
+  enforceVideoResolutionCaps()
+}
+
+function enforceVideoResolutionCaps() {
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'grok-imagine-video-1.5' && videoForm.resolution === '1080p' && (
+    videoLastFrameFile.value
+    || totalVideoRefImages.value > 1
+    || (totalVideoRefImages.value === 1 && videoForm.grok_ref_mode === 'reference')
+  )) {
+    videoForm.resolution = '720p'
+  }
+  if (low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0) && (videoForm.resolution === '1080p' || videoForm.resolution === '4k')) {
+    videoForm.resolution = '720p'
+  }
 }
 
 function onVideoFilePick(event: Event) {
@@ -4415,9 +4904,12 @@ function onVideoFilePick(event: Event) {
   const picked = Array.from(el.files || []).map(normalizedInputFile).filter((f): f is File => Boolean(f))
   el.value = ''
   if (!picked.length) return
-  const used = videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)
-  const room = Math.max(0, maxVideoRefImages.value - used)
+  const room = Math.max(0, Math.min(maxVideoRefImages.value - totalVideoRefImages.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
   for (const f of picked.slice(0, room)) {
+    if (f.size > 30 * 1024 * 1024) {
+      showToast('warning', `图片 ${f.name} 超过 30MB 上限，已跳过`)
+      continue
+    }
     videoLocalFiles.value.push({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: f.name,
@@ -4425,14 +4917,164 @@ function onVideoFilePick(event: Event) {
       previewUrl: URL.createObjectURL(f),
     })
   }
-  if (String(videoForm.model || '').toLowerCase() === 'grok-imagine-video-1.5' && videoForm.resolution === '1080p' && (videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)) > 1) {
-    videoForm.resolution = '720p'
-  }
+  enforceVideoResolutionCaps()
 }
 
-function insertVideoRefTag() {
+function onVideoRefVideoPick(event: Event) {
+  const el = event.target as HTMLInputElement
+  const files = Array.from(el.files || [])
+  el.value = ''
+  if (!files.length) return
+  const singleOnly = isSeedanceEditOrExtend.value
+  if (singleOnly) clearVideoRefVideos()
+  const cap = singleOnly ? 1 : maxVideoRefVideos.value
+  const room = Math.max(0, Math.min(cap - totalVideoRefVideos.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
+  for (const f of files.slice(0, room)) {
+    if (f.size > 100 * 1024 * 1024) {
+      showToast('warning', `视频 ${f.name} 超过 100MB 上限，已跳过`)
+      continue
+    }
+    videoRefVideos.value.push({
+      id: `vid-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      file: f,
+      previewUrl: URL.createObjectURL(f),
+    })
+  }
+  clearVideoLastFrame()
+  enforceVideoResolutionCaps()
+}
+
+function removeVideoRefLocalVideo(id: string) {
+  const found = videoRefVideos.value.find((i) => i.id === id)
+  if (found) URL.revokeObjectURL(found.previewUrl)
+  videoRefVideos.value = videoRefVideos.value.filter((i) => i.id !== id)
+}
+
+function removeVideoRefGalleryVideo(id: string) {
+  videoRefGalleryVideos.value = videoRefGalleryVideos.value.filter((i) => String(i.id) !== String(id))
+}
+
+function removeVideoRefVideoUrl(idx: number) {
+  videoRefVideoUrls.value.splice(idx, 1)
+}
+
+function pickGalleryVideoForRef(vid: Record<string, any>, replaceSingle = false) {
+  if (!vid?.id) return
+  if (replaceSingle || isSeedanceEditOrExtend.value) {
+    clearVideoRefVideos()
+    videoRefGalleryVideos.value = [vid]
+  } else {
+    if (videoRefGalleryVideos.value.some((x) => x.id === vid.id)) {
+      videoVideoAssetPickerOpen.value = false
+      return
+    }
+    if (totalVideoRefVideos.value >= maxVideoRefVideos.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
+      showToast('warning', `当前模型最多支持 ${maxVideoRefVideos.value} 段参考视频`)
+      return
+    }
+    videoRefGalleryVideos.value.push(vid)
+  }
+  clearVideoLastFrame()
+  videoVideoAssetPickerOpen.value = false
+  enforceVideoResolutionCaps()
+}
+
+function addVideoRefVideoUrl(replaceSingle = false) {
+  const u = videoVideoUrlDraft.value.trim()
+  if (!/^https?:\/\/\S+/i.test(u)) {
+    showToast('warning', '请输入以 http:// 或 https:// 开头的公网视频链接')
+    return
+  }
+  if (replaceSingle || isSeedanceEditOrExtend.value) {
+    clearVideoRefVideos()
+    videoRefVideoUrls.value = [u]
+  } else {
+    if (totalVideoRefVideos.value >= maxVideoRefVideos.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
+      showToast('warning', `当前模型最多支持 ${maxVideoRefVideos.value} 段参考视频`)
+      return
+    }
+    videoRefVideoUrls.value.push(u)
+  }
+  clearVideoLastFrame()
+  videoVideoUrlDraft.value = ''
+  videoVideoUrlOpen.value = false
+  enforceVideoResolutionCaps()
+}
+
+function onVideoRefAudioPick(event: Event) {
+  const el = event.target as HTMLInputElement
+  const files = Array.from(el.files || [])
+  el.value = ''
+  if (!files.length) return
+  const room = Math.max(0, Math.min(maxVideoRefAudios.value - totalVideoRefAudios.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
+  for (const f of files.slice(0, room)) {
+    if (f.size > 20 * 1024 * 1024) {
+      showToast('warning', `音频 ${f.name} 超过 20MB 上限，已跳过`)
+      continue
+    }
+    videoRefAudios.value.push({
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name,
+      file: f,
+      previewUrl: URL.createObjectURL(f),
+    })
+  }
+  clearVideoLastFrame()
+}
+
+function removeVideoRefLocalAudio(id: string) {
+  const found = videoRefAudios.value.find((i) => i.id === id)
+  if (found) URL.revokeObjectURL(found.previewUrl)
+  videoRefAudios.value = videoRefAudios.value.filter((i) => i.id !== id)
+}
+
+function removeVideoRefAudioUrl(idx: number) {
+  videoRefAudioUrls.value.splice(idx, 1)
+}
+
+function addVideoRefAudioUrl() {
+  const u = videoAudioUrlDraft.value.trim()
+  if (!/^https?:\/\/\S+/i.test(u)) {
+    showToast('warning', '请输入以 http:// 或 https:// 开头的公网音频链接')
+    return
+  }
+  if (totalVideoRefAudios.value >= maxVideoRefAudios.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
+    showToast('warning', `当前模型最多支持 ${maxVideoRefAudios.value} 段参考音频`)
+    return
+  }
+  clearVideoLastFrame()
+  videoRefAudioUrls.value.push(u)
+  videoAudioUrlDraft.value = ''
+  videoAudioUrlOpen.value = false
+}
+
+function onSwitchVideoTaskMode(nextMode: string) {
+  videoForm.task_mode = nextMode
+  if (nextMode === 'edit' || nextMode === 'extend') {
+    clearVideoLastFrame()
+    if (totalVideoRefVideos.value > 1) {
+      if (videoRefGalleryVideos.value.length) {
+        videoRefGalleryVideos.value = videoRefGalleryVideos.value.slice(0, 1)
+        videoRefVideos.value.forEach((item) => URL.revokeObjectURL(item.previewUrl))
+        videoRefVideos.value = []
+        videoRefVideoUrls.value = []
+      } else if (videoRefVideos.value.length) {
+        const keep = videoRefVideos.value[0]
+        videoRefVideos.value.slice(1).forEach((item) => URL.revokeObjectURL(item.previewUrl))
+        videoRefVideos.value = [keep]
+        videoRefVideoUrls.value = []
+      } else {
+        videoRefVideoUrls.value = videoRefVideoUrls.value.slice(0, 1)
+      }
+    }
+  }
+  enforceVideoResolutionCaps()
+}
+
+function insertVideoRefTag(customTag?: string) {
   const isH3 = videoForm.model.toLowerCase() === 'minimax-h3'
-  const tag = isH3 ? '<Picture 1>' : '@图1'
+  const tag = customTag || (isH3 ? '<Picture 1>' : '@图1')
   if (!videoForm.prompt.includes(tag)) {
     videoForm.prompt = `${videoForm.prompt}${videoForm.prompt && !videoForm.prompt.endsWith(' ') ? ' ' : ''}${tag} `
   }
@@ -4515,12 +5157,33 @@ function onPickImageHistory(jobId: string) {
   if (found) void restoreHistoryJob(found)
 }
 
+function inferMediaMime(file: File): string {
+  const raw = String(file.type || '').split(';')[0].trim().toLowerCase()
+  if (raw.startsWith('image/') || raw.startsWith('video/') || raw.startsWith('audio/')) return raw
+  const name = String(file.name || '').toLowerCase()
+  if (name.endsWith('.mov')) return 'video/quicktime'
+  if (name.endsWith('.webm')) return 'video/webm'
+  if (name.endsWith('.mp4')) return 'video/mp4'
+  if (name.endsWith('.wav')) return 'audio/wav'
+  if (name.endsWith('.m4a')) return 'audio/mp4'
+  if (name.endsWith('.aac')) return 'audio/aac'
+  if (name.endsWith('.ogg')) return 'audio/ogg'
+  if (name.endsWith('.flac')) return 'audio/flac'
+  if (name.endsWith('.mp3')) return 'audio/mpeg'
+  if (name.endsWith('.webp')) return 'image/webp'
+  if (name.endsWith('.gif')) return 'image/gif'
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  return 'image/png'
+}
+
 function fileData(file: File) {
   return new Promise<string>((resolve, reject) => {
+    const mime = inferMediaMime(file)
+    const blob = file.type && file.type.toLowerCase().startsWith(mime.split('/')[0] + '/') ? file : new Blob([file], { type: mime })
     const reader = new FileReader()
-    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('读取图片失败'))
-    reader.onerror = () => reject(new Error('读取图片失败'))
-    reader.readAsDataURL(file)
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('读取媒体文件失败'))
+    reader.onerror = () => reject(new Error('读取媒体文件失败'))
+    reader.readAsDataURL(blob)
   })
 }
 
@@ -4594,6 +5257,8 @@ function normalizeVideoModel() {
   if (!spec.ratios.includes(videoForm.aspect_ratio)) videoForm.aspect_ratio = spec.ratios[0] || '16:9'
   if (!spec.modes.includes(videoForm.task_mode)) videoForm.task_mode = spec.modes[0] || 'generate'
   videoForm.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(videoForm.seconds) || spec.default_seconds))
+  if (!spec.supports_last_frame) clearVideoLastFrame()
+  enforceVideoResolutionCaps()
 }
 
 function onPickVideoHistory(jobId: string) {
@@ -4642,11 +5307,63 @@ function resetVideoCreation() {
   videoSubmitting.value = false
   videoElapsed.value = 0
   videoReferenceAsset.value = null
+  videoRefGalleryImages.value = []
+  videoRefImageUrls.value = []
+  videoImageUrlDraft.value = ''
   clearVideoLocalFile()
+  clearVideoRefVideos()
+  clearVideoRefAudios()
   clearVideoLastFrame()
   videoForm.prompt = ''
   videoForm.reference_url = ''
+  videoForm.task_mode = 'generate'
+  videoForm.seed = ''
   mobileStudioPane.value = 'controls'
+}
+
+async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: 'generate' | 'edit' | 'extend' = 'extend') {
+  if (!vid) return
+  closeImageViewer()
+  const curSpec = videoModelSpec(videoForm.model)
+  const needsSeedance = targetMode === 'edit' || targetMode === 'extend'
+  const currentOk = needsSeedance
+    ? curSpec.modes.includes(targetMode)
+    : Boolean(curSpec.supports_reference_videos)
+
+  if (!currentOk) {
+    const candidateOpt = videoModelSelectOptions.value.find((opt) => {
+      const m = decodeScopedModel(String(opt.value)).model
+      const sp = videoModelSpec(m)
+      return needsSeedance ? sp.modes.includes(targetMode) : Boolean(sp.supports_reference_videos)
+    })
+    if (candidateOpt) {
+      onPickScopedVideoModel(String(candidateOpt.value))
+    } else {
+      videoForm.model = 'seedance2.5'
+      videoForm.connection_id = ''
+      normalizeVideoModel()
+      showToast('info', '当前密钥未包含 Seedance / Wan 3.0，已为您切至 seedance2.5（提交前请确认已添加「视频分组」密钥）')
+    }
+  }
+
+  videoForm.task_mode = needsSeedance ? targetMode : 'generate'
+  clearVideoLastFrame()
+  clearVideoRefVideos()
+  if (vid.id) {
+    videoRefGalleryVideos.value = [vid]
+  } else if (vid.remote_url || vid.url) {
+    videoRefVideoUrls.value = [String(vid.remote_url || vid.url)]
+  }
+  if (targetMode === 'extend' && !videoForm.prompt.trim()) {
+    videoForm.prompt = vid.prompt
+      ? `沿用 @视频1 的主体与光影风格，从原片结尾自然顺延续拍：${String(vid.prompt).slice(0, 120)}`
+      : '沿用 @视频1 的画面风格与镜头运动，从原片结尾自然顺延续拍'
+  } else if (targetMode === 'edit' && !videoForm.prompt.trim()) {
+    videoForm.prompt = '保持 @视频1 主体动作连贯，调整画面光影与细节氛围：'
+  }
+  enforceVideoResolutionCaps()
+  mobileStudioPane.value = 'controls'
+  if (activeView.value !== 'video') await switchView('video')
 }
 
 async function createVideoJob() {
@@ -4662,16 +5379,63 @@ async function createVideoJob() {
       return
     }
     normalizeVideoModel()
-    videoSubmitting.value = true
-    const refs: string[] = []
-    for (const vf of videoLocalFiles.value) {
-      refs.push(await fileData(vf.file))
+    const spec = currentVideoSpec.value
+    const editOrExtend = isSeedanceEditOrExtend.value
+    if (editOrExtend && totalVideoRefVideos.value !== 1) {
+      showToast('warning', '视频编辑与续拍延长模式必须选入 1 段原视频')
+      return
     }
-    if (!refs.length && videoForm.reference_url.trim()) refs.push(videoForm.reference_url.trim())
-    const lastFrameData = (currentVideoSpec.value.supports_last_frame && videoLastFrameFile.value)
+    videoSubmitting.value = true
+
+    const refs: string[] = []
+    const assetIds: string[] = []
+    if (!editOrExtend) {
+      for (const vf of videoLocalFiles.value) {
+        refs.push(await fileData(vf.file))
+      }
+      for (const u of videoRefImageUrls.value) {
+        if (u.trim()) refs.push(u.trim())
+      }
+      if (!refs.length && videoForm.reference_url.trim()) refs.push(videoForm.reference_url.trim())
+      if (videoReferenceAsset.value?.id) assetIds.push(String(videoReferenceAsset.value.id))
+      for (const gi of videoRefGalleryImages.value) {
+        if (gi?.id && !assetIds.includes(String(gi.id))) assetIds.push(String(gi.id))
+      }
+    }
+
+    const refVideos: string[] = []
+    const refVideoAssetIds: string[] = []
+    if (editOrExtend || spec.supports_reference_videos) {
+      for (const lv of videoRefVideos.value) {
+        refVideos.push(await fileData(lv.file))
+      }
+      for (const vu of videoRefVideoUrls.value) {
+        if (vu.trim()) refVideos.push(vu.trim())
+      }
+      for (const gv of videoRefGalleryVideos.value) {
+        if (gv?.id) refVideoAssetIds.push(String(gv.id))
+      }
+    }
+
+    const refAudios: string[] = []
+    if (!editOrExtend && spec.supports_reference_audios) {
+      for (const la of videoRefAudios.value) {
+        refAudios.push(await fileData(la.file))
+      }
+      for (const au of videoRefAudioUrls.value) {
+        if (au.trim()) refAudios.push(au.trim())
+      }
+    }
+
+    const lastFrameData = (!editOrExtend && spec.supports_last_frame && !refVideos.length && !refAudios.length && videoLastFrameFile.value)
       ? await fileData(videoLastFrameFile.value)
       : ''
-    const assetIds = videoReferenceAsset.value?.id ? [String(videoReferenceAsset.value.id)] : []
+
+    const seedClean = String(videoForm.seed ?? '').trim()
+    const seedNum = (seedClean !== '' && Number.isInteger(Number(seedClean)) && Number(seedClean) >= 0 && Number(seedClean) <= 2147483647)
+      ? Number(seedClean)
+      : undefined
+
     const created: Job = await api('/api/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4684,11 +5448,16 @@ async function createVideoJob() {
         resolution: videoForm.resolution,
         seconds: videoForm.seconds,
         task_mode: videoForm.task_mode,
+        ...(videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' ? { grok_ref_mode: videoForm.grok_ref_mode } : {}),
         ...(videoForm.model.toLowerCase() === 'minimax-h3' ? { style: Number(videoForm.style) || 1 } : {}),
+        ...(videoForm.model.toLowerCase() === 'minimax-h3' && seedNum !== undefined ? { seed: seedNum } : {}),
         filename: videoForm.filename,
         timeout: requestTimeout.value,
         reference_images: refs,
         reference_asset_ids: assetIds,
+        ...(refVideos.length ? { reference_videos: refVideos } : {}),
+        ...(refVideoAssetIds.length ? { reference_video_asset_ids: refVideoAssetIds } : {}),
+        ...(refAudios.length ? { reference_audios: refAudios } : {}),
         ...(lastFrameData ? { last_frame: lastFrameData } : {}),
       }),
     })
@@ -5732,10 +6501,9 @@ function onPasteImages(event: ClipboardEvent) {
     addInputFiles(files)
   } else if (activeView.value === 'video') {
     const valid = files.map(normalizedInputFile).filter((f): f is File => Boolean(f))
-    if (valid.length) {
+    if (valid.length && !isSeedanceEditOrExtend.value) {
       event.preventDefault()
-      const used = videoLocalFiles.value.length + (videoReferenceAsset.value ? 1 : 0)
-      const room = Math.max(0, maxVideoRefImages.value - used)
+      const room = Math.max(0, Math.min(maxVideoRefImages.value - totalVideoRefImages.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
       for (const f of valid.slice(0, room)) {
         videoLocalFiles.value.push({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -5744,6 +6512,7 @@ function onPasteImages(event: ClipboardEvent) {
           previewUrl: URL.createObjectURL(f),
         })
       }
+      enforceVideoResolutionCaps()
     }
   }
 }

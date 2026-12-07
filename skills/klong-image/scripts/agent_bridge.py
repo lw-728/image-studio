@@ -126,24 +126,56 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_video",
-            "description": "在工作台中提交异步视频生成任务（支持文生视频或引用图片作品图生视频）。",
+            "description": "在工作台中提交异步视频生成、编辑或续拍延长任务（支持文生视频、首帧/尾帧、多参考图、参考视频与参考音频）。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string", "description": "视频镜头运动、主体与光影描述提示词"},
-                    "model": {"type": "string", "description": "可选视频模型，如 seedance2.5、grok-imagine-video-1.5、seedance2.0、wan-3.0、magi2、minimax-h3、muse-video"},
+                    "prompt": {"type": "string", "description": "视频镜头运动、主体与光影描述提示词（Seedance 支持 @图1/@视频1/@音频1，MiniMax H3 支持 <Picture 1>/<Audio 1>）"},
+                    "model": {"type": "string", "description": "可选视频模型，如 seedance2.5、seedance2.5-flash、seedance2.5-flash-fixed、seedance2.0、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、muse-video"},
+                    "task_mode": {"type": "string", "enum": ["generate", "edit", "extend"], "description": "Seedance 专属模式：generate 常规生成、edit 视频编辑、extend 续拍延长（edit/extend 必须且只能传 1 段参考视频）"},
                     "seconds": {"type": "integer", "description": "视频时长秒数 (1-30)，默认 5"},
                     "resolution": {"type": "string", "enum": ["480p", "720p", "768p", "1080p", "1088p", "1440p", "4k"], "description": "分辨率档位，默认 720p"},
                     "aspect_ratio": {"type": "string", "description": "视频画幅比例，如 16:9、9:16、1:1、4:3、3:4、21:9"},
                     "reference_asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "可选：工作台作品库中的图片 ID，用于图生视频首帧/参考素材",
+                        "description": "可选：工作台作品库中的图片作品 ID 列表",
                     },
                     "reference_images": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "可选：公网 HTTPS 参考图片链接列表",
+                    },
+                    "reference_video_asset_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选：工作台作品库中的视频作品 ID 列表（Seedance / Wan 3.0 / MAGI-2 支持）",
+                    },
+                    "reference_videos": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选：公网 HTTPS 参考视频链接列表（Seedance / Wan 3.0 / MAGI-2 支持）",
+                    },
+                    "reference_audios": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选：公网 HTTPS 参考音频链接列表（Seedance / Wan 3.0 / MAGI-2 / MiniMax H3 支持）",
+                    },
+                    "last_frame": {
+                        "type": "string",
+                        "description": "可选：尾帧图片公网 HTTPS 链接（seedance2.0 / seedance2.5-flash-fixed / grok-imagine-video-1.5 支持）",
+                    },
+                    "last_frame_asset_id": {
+                        "type": "string",
+                        "description": "可选：工作台图片作品 ID 作为尾帧",
+                    },
+                    "style": {
+                        "type": "integer",
+                        "description": "可选：MiniMax H3 戏剧风格（1/2 文戏，3/4 武戏）",
+                    },
+                    "seed": {
+                        "type": "integer",
+                        "description": "可选：MiniMax H3 随机种子（0-2147483647）",
                     },
                 },
                 "required": ["prompt"],
@@ -1846,8 +1878,21 @@ class AgentManager:
         attached_assets: list[str] | None = None,
     ) -> dict[str, Any]:
         args = dict(raw_args or {})
-        if attached_assets and name in {"generate_image", "generate_video"} and not args.get("reference_asset_ids"):
+        if attached_assets and name == "generate_image" and not args.get("reference_asset_ids"):
             args["reference_asset_ids"] = list(attached_assets)
+        elif attached_assets and name == "generate_video":
+            att_imgs: list[str] = []
+            att_vids: list[str] = []
+            for aid in attached_assets:
+                asset = self.gallery.get_asset(_clean(aid)) if getattr(self, "gallery", None) else None
+                if asset and asset.get("media_type") == "video":
+                    att_vids.append(_clean(aid))
+                else:
+                    att_imgs.append(_clean(aid))
+            if att_imgs and not args.get("reference_asset_ids"):
+                args["reference_asset_ids"] = att_imgs
+            if att_vids and not args.get("reference_video_asset_ids"):
+                args["reference_video_asset_ids"] = att_vids
         if name == "generate_image":
             img_pool = self.available_image_models()
             req_m = _clean(args.get("model"))
@@ -2216,17 +2261,35 @@ class AgentManager:
             seconds = max(min_s, min(max_s, int(args.get("seconds") or def_s)))
             ref_ids = [_clean(x) for x in (args.get("reference_asset_ids") or []) if _clean(x)]
             ref_urls = [_clean(x) for x in (args.get("reference_images") or []) if _clean(x)]
+            ref_vid_ids = [_clean(x) for x in (args.get("reference_video_asset_ids") or []) if _clean(x)]
+            ref_vid_urls = [_clean(x) for x in (args.get("reference_videos") or []) if _clean(x)]
+            ref_aud_urls = [_clean(x) for x in (args.get("reference_audios") or []) if _clean(x)]
+            task_mode = _clean(args.get("task_mode")).lower() or "generate"
+            if task_mode not in {"generate", "edit", "extend"}:
+                task_mode = "generate"
+            last_frame = _clean(args.get("last_frame"))
+            last_frame_asset_id = _clean(args.get("last_frame_asset_id"))
+            style_val = int(args.get("style") or 0) if args.get("style") else 0
+            seed_val = args.get("seed")
             try:
                 job = self.dispatch_job({
                     "media_type": "video",
                     "model": vid_model,
                     "connection_id": _clean(args.get("connection_id")),
                     "prompt": prompt,
+                    "task_mode": task_mode,
                     "seconds": seconds,
                     "resolution": resolution,
                     "aspect_ratio": ratio,
                     "reference_asset_ids": ref_ids,
                     "reference_images": ref_urls,
+                    "reference_video_asset_ids": ref_vid_ids,
+                    "reference_videos": ref_vid_urls,
+                    "reference_audios": ref_aud_urls,
+                    **({"last_frame": last_frame} if last_frame else {}),
+                    **({"last_frame_asset_id": last_frame_asset_id} if last_frame_asset_id else {}),
+                    **({"style": style_val} if 1 <= style_val <= 4 else {}),
+                    **({"seed": int(seed_val)} if seed_val is not None and str(seed_val).strip() != "" else {}),
                     "filename": "agent-video",
                 })
             except Exception as exc:

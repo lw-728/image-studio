@@ -199,8 +199,9 @@ BEGIN {
     print  "        proxy_set_header X-Klong-Preset \"\";" >> conf
     print  "        proxy_hide_header Set-Cookie;" >> conf
     print  "        proxy_buffering off;" >> conf
+    print  "        proxy_request_buffering off;" >> conf
     print  "        proxy_cache off;" >> conf
-    print  "        client_max_body_size 35m;" >> conf
+    print  "        client_max_body_size 140m;" >> conf
     print  "        proxy_connect_timeout 30s;" >> conf
     print  "        proxy_send_timeout 600s;" >> conf
     print  "        proxy_read_timeout 600s;" >> conf

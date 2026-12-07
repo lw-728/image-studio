@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
+import mimetypes
 import re
 import secrets
 import ssl
@@ -24,11 +26,246 @@ from pricing_catalog import video_model_spec
 
 DEFAULT_VIDEO_MODEL = "seedance2.5"
 MAX_VIDEO_BYTES = 512 * 1024 * 1024
-USER_AGENT = "klong-studio-video/1.0"
+MAX_UPLOAD_IMAGE_BYTES = 30 * 1024 * 1024
+MAX_UPLOAD_VIDEO_BYTES = 100 * 1024 * 1024
+MAX_UPLOAD_AUDIO_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024
+USER_AGENT = "klong-studio-video/1.2"
 DEFAULT_OUTPUT_DIR = Path(resolve_output_directory()["path"])
 TERMINAL_SUCCESS = {"completed", "succeeded", "success", "done", "finished"}
 TERMINAL_FAILURE = {"failed", "error", "cancelled", "canceled", "expired", "rejected"}
 TRANSIENT_HTTP_CODES = {408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+
+
+def _guess_media_mime(path: Path, raw: bytes, category: str) -> str:
+    if category == "image":
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if raw.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+            return "image/webp"
+        if raw.startswith((b"GIF87a", b"GIF89a")):
+            return "image/gif"
+        guessed, _ = mimetypes.guess_type(path.name)
+        return guessed if guessed and guessed.startswith("image/") else "image/png"
+    if category == "video":
+        ext = path.suffix.lower()
+        if ext == ".mov":
+            return "video/quicktime"
+        if ext == ".webm" or raw.startswith(b"\x1a\x45\xdf\xa3"):
+            return "video/webm"
+        guessed, _ = mimetypes.guess_type(path.name)
+        return guessed if guessed and guessed.startswith("video/") else "video/mp4"
+    ext = path.suffix.lower()
+    if ext == ".wav" or (raw.startswith(b"RIFF") and raw[8:12] == b"WAVE"):
+        return "audio/wav"
+    if ext == ".m4a":
+        return "audio/mp4"
+    if ext == ".aac":
+        return "audio/aac"
+    if ext == ".ogg":
+        return "audio/ogg"
+    if ext == ".flac":
+        return "audio/flac"
+    guessed, _ = mimetypes.guess_type(path.name)
+    return guessed if guessed and guessed.startswith("audio/") else "audio/mpeg"
+
+
+def _estimate_data_url_bytes(val: str) -> int:
+    idx = val.find(";base64,")
+    if idx < 0:
+        return 0
+    b64_len = max(0, len(val) - idx - 8)
+    return (b64_len * 3) // 4
+
+
+def _normalize_media_ref(raw_value: str, category: str, limit_bytes: int, total_tracker: list[int]) -> str:
+    val = str(raw_value or "").strip()
+    if not val:
+        return ""
+    low = val.lower()
+    if low.startswith(("https://", "http://")):
+        return val
+    if low.startswith(f"data:{category}/") or (category == "audio" and low.startswith("data:video/mp4;base64,")):
+        approx = _estimate_data_url_bytes(val)
+        if approx > limit_bytes:
+            raise ValueError(f"上传的 {category} 素材超过单文件上限 ({limit_bytes // (1024 * 1024)} MiB)")
+        total_tracker[0] += approx
+        if total_tracker[0] > MAX_UPLOAD_TOTAL_BYTES:
+            raise ValueError("单次请求上传的参考素材总大小不能超过 100 MiB")
+        return val
+    path = Path(val).expanduser()
+    if not path.is_file():
+        raise ValueError(f"无效的 {category} 参考地址或本地文件不存在: {val[:120]}")
+    size = path.stat().st_size
+    if size <= 0:
+        raise ValueError(f"本地 {category} 参考文件为空: {path.name}")
+    if size > limit_bytes:
+        raise ValueError(f"本地 {category} 文件 {path.name} 超过上限 ({limit_bytes // (1024 * 1024)} MiB)")
+    total_tracker[0] += size
+    if total_tracker[0] > MAX_UPLOAD_TOTAL_BYTES:
+        raise ValueError("单次请求上传的参考素材总大小不能超过 100 MiB")
+    raw_bytes = path.read_bytes()
+    mime = _guess_media_mime(path, raw_bytes, category)
+    return f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+
+
+def build_video_submit_body(
+    *,
+    model: str,
+    prompt: str,
+    seconds: int,
+    resolution: str,
+    aspect_ratio: str,
+    task_mode: str,
+    ref_images: list[str],
+    ref_videos: list[str],
+    ref_audios: list[str],
+    last_frame: str,
+    grok_ref_mode: str = "auto",
+    style: int = 0,
+    seed: int | None = None,
+    spec: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    """Construct an upstream-compliant /v1/videos JSON request body and return (body, effective_resolution, effective_mode)."""
+    spec_data = spec or video_model_spec(model)
+    lower_model = model.lower()
+    is_seedance = lower_model.startswith("seedance")
+    clean_prompt = str(prompt or "").strip()
+    eff_task_mode = task_mode if (is_seedance and task_mode in {"generate", "edit", "extend"}) else "generate"
+    last_frame_val = str(last_frame or "").strip() if spec_data.get("supports_last_frame") else ""
+
+    max_imgs = int(spec_data.get("max_reference_images", 10) or 0)
+    max_vids = int(spec_data.get("max_reference_videos", 0) or 0)
+    max_auds = int(spec_data.get("max_reference_audios", 0) or 0)
+    max_total = int(spec_data.get("max_total_references", 20) or 20)
+
+    if ref_videos and not spec_data.get("supports_reference_videos"):
+        raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
+    if ref_audios and not spec_data.get("supports_reference_audios"):
+        raise ValueError(f"模型 {model} 不支持参考音频（请改用 Seedance 系列、wan-3.0、magi2 或 minimax-h3）")
+    if max_imgs and len(ref_images) > max_imgs:
+        raise ValueError(f"模型 {model} 最多支持 {max_imgs} 张参考图片（当前传入 {len(ref_images)} 张）")
+    if max_vids and len(ref_videos) > max_vids:
+        raise ValueError(f"模型 {model} 最多支持 {max_vids} 段参考视频（当前传入 {len(ref_videos)} 段）")
+    if max_auds and len(ref_audios) > max_auds:
+        raise ValueError(f"模型 {model} 最多支持 {max_auds} 段参考音频（当前传入 {len(ref_audios)} 段）")
+    if (len(ref_images) + len(ref_videos) + len(ref_audios)) > max_total:
+        raise ValueError(f"模型 {model} 单次最多支持 {max_total} 个多模态参考素材")
+
+    eff_resolution = resolution.lower()
+    if is_seedance and eff_task_mode in {"edit", "extend"}:
+        if len(ref_videos) != 1 or ref_images or ref_audios or last_frame_val:
+            raise ValueError("Seedance 视频编辑（edit）与续拍延长（extend）模式必须且只能传入 1 段参考视频，不能同时混传图片或音频")
+        if eff_resolution in {"1080p", "4k"}:
+            eff_resolution = "720p"
+    elif is_seedance and ref_videos and eff_resolution in {"1080p", "4k"}:
+        eff_resolution = "720p"
+
+    is_grok = lower_model == "grok-imagine-video-1.5"
+    grok_single_first = is_grok and len(ref_images) == 1 and not last_frame_val and grok_ref_mode != "reference"
+    if is_grok and eff_resolution == "1080p" and (last_frame_val or len(ref_images) > 1 or (len(ref_images) == 1 and grok_ref_mode == "reference")):
+        eff_resolution = "720p"
+
+    if not clean_prompt and not grok_single_first:
+        raise ValueError("请输入视频提示词（仅 grok-imagine-video-1.5 单张首帧模式可省略提示词）")
+
+    body: dict[str, Any] = {
+        "model": model,
+        "seconds": seconds,
+        "resolution": eff_resolution,
+        "aspect_ratio": aspect_ratio,
+    }
+    if clean_prompt:
+        body["prompt"] = clean_prompt
+
+    if lower_model == "muse-video":
+        if ref_images:
+            body["reference_images"] = ref_images
+        eff_mode = "image-to-video" if ref_images else "text-to-video"
+        return body, eff_resolution, eff_mode
+
+    if lower_model == "minimax-h3":
+        if 1 <= int(style or 0) <= 4:
+            body["style"] = int(style)
+        if seed is not None and 0 <= int(seed) <= 2147483647:
+            body["seed"] = int(seed)
+        if ref_images:
+            body["reference_images"] = ref_images
+        if ref_audios:
+            body["reference_audios"] = ref_audios
+        eff_mode = "reference-to-video" if (ref_images and ref_audios) else ("audio-to-video" if ref_audios else ("image-to-video" if ref_images else "text-to-video"))
+        return body, eff_resolution, eff_mode
+
+    if is_grok:
+        if last_frame_val:
+            body["last_frame"] = last_frame_val
+            if len(ref_images) == 1:
+                body["input_reference"] = ref_images[0]
+            elif len(ref_images) > 1:
+                body["input_reference"] = ref_images[0]
+                body["reference_images"] = ref_images[1:]
+        elif grok_single_first:
+            body["input_reference"] = ref_images[0]
+        elif ref_images:
+            body["reference_images"] = ref_images
+        eff_mode = "image-to-video" if (ref_images or last_frame_val) else "text-to-video"
+        return body, eff_resolution, eff_mode
+
+    if is_seedance:
+        if eff_task_mode in {"edit", "extend"}:
+            body["task_mode"] = eff_task_mode
+            body["references"] = [{"type": "video", "source": ref_videos[0]}]
+            return body, eff_resolution, eff_task_mode
+        if last_frame_val:
+            if ref_videos or ref_audios:
+                raise ValueError("使用尾帧（last_frame）过渡控制时不能同时混传参考视频或参考音频")
+            body["last_frame"] = last_frame_val
+            if len(ref_images) == 1:
+                body["first_frame"] = ref_images[0]
+            elif len(ref_images) > 1:
+                raise ValueError("Seedance 首尾帧过渡控制最多传入 1 张首帧图片 + 1 张尾帧图片")
+            return body, eff_resolution, "image-to-video"
+        if ref_videos or ref_audios:
+            unified_refs: list[dict[str, str]] = []
+            for src in ref_images:
+                unified_refs.append({"type": "image", "role": "reference", "source": src})
+            for src in ref_videos:
+                unified_refs.append({"type": "video", "role": "reference", "source": src})
+            for src in ref_audios:
+                unified_refs.append({"type": "audio", "role": "reference", "source": src})
+            body["references"] = unified_refs
+            return body, eff_resolution, "reference-to-video"
+        if ref_images:
+            body["reference_images"] = ref_images
+            return body, eff_resolution, "image-to-video"
+        return body, eff_resolution, "text-to-video"
+
+    # Wan 3.0, MAGI-2, and other multimodal OpenAI-video models
+    active_modalities = (1 if ref_images else 0) + (1 if ref_videos else 0) + (1 if ref_audios else 0)
+    if active_modalities >= 2:
+        unified_mm: list[dict[str, str]] = []
+        for src in ref_images:
+            unified_mm.append({"type": "image", "source": src})
+        for src in ref_videos:
+            unified_mm.append({"type": "video", "source": src})
+        for src in ref_audios:
+            unified_mm.append({"type": "audio", "source": src})
+        body["references"] = unified_mm
+        eff_mode = "reference-to-video"
+    elif ref_videos:
+        body["reference_videos"] = ref_videos
+        eff_mode = "reference-to-video"
+    elif ref_audios:
+        body["reference_audios"] = ref_audios
+        eff_mode = "audio-to-video"
+    elif ref_images:
+        body["reference_images"] = ref_images
+        eff_mode = "image-to-video"
+    else:
+        eff_mode = "text-to-video"
+    return body, eff_resolution, eff_mode
 
 
 class TransientVideoError(RuntimeError):
@@ -192,8 +429,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--aspect-ratio", default="16:9", help="Aspect ratio, e.g. 16:9, 9:16, 1:1.")
     parser.add_argument("--task-mode", default="generate", choices=("generate", "edit", "extend"))
     parser.add_argument("--style", type=int, default=0, help="Optional MiniMax H3 drama style (1-4).")
-    parser.add_argument("--reference-image", action="append", default=[], help="Reference image HTTPS URL or data URL.")
-    parser.add_argument("--last-frame", default="", help="Optional ending frame HTTPS URL or data URL.")
+    parser.add_argument("--seed", type=int, default=None, help="Optional random seed (0-2147483647, supported on MiniMax H3).")
+    parser.add_argument("--grok-ref-mode", default="auto", choices=("auto", "first_frame", "reference"), help="Grok single-image reference mode.")
+    parser.add_argument("--first-frame", default="", help="Optional starting frame HTTPS URL, data URL, or local image file.")
+    parser.add_argument("--reference-image", action="append", default=[], help="Reference image HTTPS URL, data URL, or local file (repeatable).")
+    parser.add_argument("--reference-video", "--video-url", dest="reference_video", action="append", default=[], help="Reference video HTTPS URL, data URL, or local .mp4/.mov/.webm file (repeatable).")
+    parser.add_argument("--reference-audio", action="append", default=[], help="Reference audio HTTPS URL, data URL, or local .mp3/.wav/.m4a file (repeatable).")
+    parser.add_argument("--last-frame", default="", help="Optional ending frame HTTPS URL, data URL, or local image file.")
+    parser.add_argument("--payload-json", default="", help=argparse.SUPPRESS)
     parser.add_argument("--resume-task-id", default="", help="Resume polling/downloading an existing remote task_id.")
     parser.add_argument("--output", help="Output video path (.mp4).")
     parser.add_argument("--name", help="Task name shown in Studio history.")
@@ -243,10 +486,62 @@ def main() -> int:
     gallery_dir = Path(args.gallery_dir).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     spec = video_model_spec(args.model)
-    seconds = max(int(spec.get("min_seconds", 2)), min(int(spec.get("max_seconds", 30)), int(args.seconds)))
+    seconds = max(int(spec.get("min_seconds", 1)), min(int(spec.get("max_seconds", 30)), int(args.seconds)))
 
-    refs = [str(u).strip() for u in args.reference_image if str(u).strip()]
-    mode = "image-to-video" if refs else args.task_mode if args.task_mode != "generate" else "text-to-video"
+    extra_payload: dict[str, Any] = {}
+    if args.payload_json:
+        try:
+            loaded = json.loads(Path(args.payload_json).read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                extra_payload = loaded
+        except (OSError, ValueError) as exc:
+            print(f"Failed to read payload JSON: {exc}", file=sys.stderr)
+            return 2
+
+    raw_first = str(extra_payload.get("first_frame") or args.first_frame or "").strip()
+    raw_images = ([raw_first] if raw_first else []) + list(args.reference_image or []) + list(extra_payload.get("reference_images") or [])
+    raw_videos = list(args.reference_video or []) + list(extra_payload.get("reference_videos") or [])
+    raw_audios = list(args.reference_audio or []) + list(extra_payload.get("reference_audios") or [])
+    raw_last = str(extra_payload.get("last_frame") or args.last_frame or "").strip()
+    grok_ref_mode = str(extra_payload.get("grok_ref_mode") or args.grok_ref_mode or "auto").strip().lower()
+    seed_val = extra_payload.get("seed") if extra_payload.get("seed") is not None else args.seed
+    if seed_val is not None:
+        try:
+            seed_val = int(seed_val)
+        except (TypeError, ValueError):
+            seed_val = None
+
+    total_upload_tracker = [0]
+    try:
+        refs = [
+            _normalize_media_ref(u, "image", MAX_UPLOAD_IMAGE_BYTES, total_upload_tracker)
+            for u in raw_images
+            if str(u or "").strip()
+        ]
+        ref_videos = [
+            _normalize_media_ref(u, "video", MAX_UPLOAD_VIDEO_BYTES, total_upload_tracker)
+            for u in raw_videos
+            if str(u or "").strip()
+        ]
+        ref_audios = [
+            _normalize_media_ref(u, "audio", MAX_UPLOAD_AUDIO_BYTES, total_upload_tracker)
+            for u in raw_audios
+            if str(u or "").strip()
+        ]
+        last_frame_norm = (
+            _normalize_media_ref(raw_last, "image", MAX_UPLOAD_IMAGE_BYTES, total_upload_tracker)
+            if raw_last
+            else ""
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    mode = (
+        args.task_mode
+        if args.task_mode in {"edit", "extend"}
+        else ("reference-to-video" if (ref_videos or (refs and ref_audios)) else ("audio-to-video" if ref_audios else ("image-to-video" if (refs or last_frame_norm) else "text-to-video")))
+    )
     job_id = args.job_id or f"video-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3)}"
     job_name = str(args.name or output.stem).strip()[:120] or output.stem
     created_at = now_iso()
@@ -327,37 +622,28 @@ def main() -> int:
             pct_str = f" progress={pct}%" if isinstance(pct, (int, float)) else ""
             emit(f"[polling] task_id={remote_task_id} status={cur}{pct_str} elapsed={elapsed:.1f}s")
         else:
-            lower_model = args.model.lower()
-            last_frame_val = str(args.last_frame or "").strip() if spec.get("supports_last_frame") else ""
-            eff_resolution = args.resolution
-            if lower_model == "grok-imagine-video-1.5" and eff_resolution == "1080p" and (last_frame_val or len(refs) > 1):
-                eff_resolution = "720p"
-            submit_body: dict[str, Any] = {
-                "model": args.model,
-                "seconds": seconds,
-                "resolution": eff_resolution,
-                "aspect_ratio": args.aspect_ratio,
-            }
-            if str(args.prompt or "").strip():
-                submit_body["prompt"] = args.prompt
-            elif not (lower_model == "grok-imagine-video-1.5" and len(refs) == 1 and not last_frame_val):
-                raise ValueError("--prompt is required unless grok-imagine-video-1.5 is called with a single first-frame image")
-            if lower_model == "grok-imagine-video-1.5" and len(refs) == 1 and not last_frame_val:
-                submit_body["input_reference"] = refs[0]
-            elif lower_model.startswith("seedance") and args.task_mode and args.task_mode != "generate":
-                submit_body["task_mode"] = args.task_mode
-            if lower_model == "minimax-h3" and 1 <= int(getattr(args, "style", 0) or 0) <= 4:
-                submit_body["style"] = int(args.style)
-            if last_frame_val:
-                submit_body["last_frame"] = last_frame_val
-                if len(refs) == 1:
-                    submit_body["input_reference"] = refs[0]
-                elif refs:
-                    submit_body["reference_images"] = refs
-            elif refs and not (lower_model == "grok-imagine-video-1.5" and len(refs) == 1):
-                submit_body["reference_images"] = refs
+            submit_body, eff_resolution, eff_mode = build_video_submit_body(
+                model=args.model,
+                prompt=args.prompt,
+                seconds=seconds,
+                resolution=args.resolution,
+                aspect_ratio=args.aspect_ratio,
+                task_mode=args.task_mode,
+                ref_images=refs,
+                ref_videos=ref_videos,
+                ref_audios=ref_audios,
+                last_frame=last_frame_norm,
+                grok_ref_mode=grok_ref_mode,
+                style=int(getattr(args, "style", 0) or 0),
+                seed=seed_val,
+                spec=spec,
+            )
+            mode = eff_mode
+            manifest_payload["mode"] = eff_mode
+            manifest_payload["resolution"] = eff_resolution
+            job_context["resolution"] = eff_resolution
 
-            created = request_json(api_endpoint(base_url, "/v1/videos"), api_key, submit_body, timeout=60, retries=3)
+            created = request_json(api_endpoint(base_url, "/v1/videos"), api_key, submit_body, timeout=120, retries=3)
             remote_task_id = str(created.get("id") or created.get("task_id") or (created.get("data") or {}).get("id") or "").strip()
             if not remote_task_id:
                 raise RuntimeError(f"Video submit response did not include a task id: {json.dumps(created, ensure_ascii=False)[:300]}")
@@ -369,6 +655,11 @@ def main() -> int:
         deadline = started_mono + max(60, args.timeout)
         consecutive_poll_errors = 0
         while True:
+            muse_st = str(status_payload.get("muse_status") or "").strip().lower()
+            if muse_st in {"unknown", "needs_review"}:
+                raise RuntimeError(
+                    f"Muse 视频任务状态待确认 (muse_status={muse_st}, task_id={remote_task_id})，上游仍在核实或审核中，请勿盲目重复提交以免重复扣费"
+                )
             raw_status = str(status_payload.get("status") or status_payload.get("state") or "").strip().lower()
             if raw_status in TERMINAL_SUCCESS:
                 break
@@ -469,6 +760,7 @@ def main() -> int:
             isinstance(exc, TransientVideoError)
             or "timed out" in err_text.lower()
             or "failed to download completed video" in err_text.lower()
+            or "muse_status=" in err_text.lower()
         )
         saved_task_id = job_context.get("remote_task_id", "") if recoverable else ""
         if not recoverable:

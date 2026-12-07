@@ -2248,10 +2248,13 @@ class Jobs:
         info = resolve_model_info(model) or {}
         media_type = requested_media_type if requested_media_type in {"image", "video"} else ("video" if info.get("kind") == "video" else "image")
         prompt = clean_multiline(payload.get("prompt"))
+        grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
         has_single_grok_ref = (
             media_type == "video"
             and model.lower() == "grok-imagine-video-1.5"
+            and grok_ref_mode != "reference"
             and not clean(payload.get("last_frame"))
+            and not clean(payload.get("last_frame_asset_id"))
             and (len(payload.get("reference_images") or []) + len(payload.get("reference_asset_ids") or [])) == 1
         )
         if (not prompt and not has_single_grok_ref) or len(prompt) > 100_000:
@@ -2292,8 +2295,21 @@ class Jobs:
         def_s = int(spec.get("default_seconds") or 5)
         seconds = max(min_s, min(max_s, int(payload.get("seconds") or def_s)))
         task_mode = clean(payload.get("task_mode")).lower() or "generate"
-        if task_mode not in {"generate", "edit", "extend"}:
+        if task_mode not in {"generate", "edit", "extend"} or not model.lower().startswith("seedance"):
             task_mode = "generate"
+        grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
+        if grok_ref_mode not in {"auto", "first_frame", "reference"}:
+            grok_ref_mode = "auto"
+
+        seed_val: int | None = None
+        raw_seed = payload.get("seed")
+        if raw_seed is not None and str(raw_seed).strip() != "":
+            try:
+                parsed_seed = int(str(raw_seed).strip())
+                if 0 <= parsed_seed <= 2147483647:
+                    seed_val = parsed_seed
+            except (TypeError, ValueError):
+                pass
 
         last_frame_url = ""
         raw_last = str(payload.get("last_frame") or "").strip()
@@ -2302,36 +2318,86 @@ class Jobs:
         elif clean(payload.get("last_frame_asset_id")):
             lf_asset = self.gallery.get_asset(clean(payload.get("last_frame_asset_id")))
             if lf_asset and lf_asset["media_type"] == "image":
-                if lf_asset.get("remote_url"):
+                if lf_asset["path"].is_file():
+                    last_frame_url = str(lf_asset["path"])
+                elif lf_asset.get("remote_url"):
                     last_frame_url = lf_asset["remote_url"]
-                else:
-                    lf_bytes = lf_asset["path"].read_bytes()
-                    if len(lf_bytes) <= MAX_INPUT_BYTES:
-                        lf_mime = image_mime(lf_bytes, "image/png")
-                        last_frame_url = f"data:{lf_mime};base64,{base64.b64encode(lf_bytes).decode('ascii')}"
 
+        max_imgs = max(1, int(spec.get("max_reference_images", 14) or 14))
         reference_urls: list[str] = []
         raw_refs = payload.get("reference_images") or []
         if isinstance(raw_refs, list):
-            for item in raw_refs[:14]:
+            for item in raw_refs[:max_imgs]:
                 val = str(item or "").strip()
                 if val.lower().startswith(("https://", "http://", "data:image/")):
                     reference_urls.append(val)
 
         ref_asset_ids = payload.get("reference_asset_ids") or []
         if isinstance(ref_asset_ids, list):
-            for asset_id in ref_asset_ids[:5]:
+            for asset_id in ref_asset_ids[:max_imgs]:
+                if len(reference_urls) >= max_imgs:
+                    break
                 asset = self.gallery.get_asset(clean(asset_id))
                 if not asset or asset["media_type"] != "image":
                     continue
-                if asset.get("remote_url"):
+                if asset["path"].is_file():
+                    reference_urls.append(str(asset["path"]))
+                elif asset.get("remote_url"):
                     reference_urls.append(asset["remote_url"])
-                else:
-                    img_bytes = asset["path"].read_bytes()
-                    if len(img_bytes) <= MAX_INPUT_BYTES:
-                        mime = image_mime(img_bytes, "image/png")
-                        b64 = base64.b64encode(img_bytes).decode("ascii")
-                        reference_urls.append(f"data:{mime};base64,{b64}")
+
+        max_vids = int(spec.get("max_reference_videos", 0) or 0)
+        reference_videos: list[str] = []
+        raw_ref_videos = payload.get("reference_videos") or []
+        if isinstance(raw_ref_videos, list) and raw_ref_videos:
+            if not spec.get("supports_reference_videos"):
+                raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
+            for item in raw_ref_videos[: max(1, max_vids)]:
+                val = str(item or "").strip()
+                if val.lower().startswith(("https://", "http://", "data:video/")):
+                    reference_videos.append(val)
+
+        ref_vid_asset_ids = payload.get("reference_video_asset_ids") or []
+        if isinstance(ref_vid_asset_ids, list) and ref_vid_asset_ids:
+            if not spec.get("supports_reference_videos"):
+                raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
+            for asset_id in ref_vid_asset_ids[: max(1, max_vids)]:
+                if max_vids and len(reference_videos) >= max_vids:
+                    break
+                asset = self.gallery.get_asset(clean(asset_id))
+                if not asset or asset["media_type"] != "video":
+                    continue
+                if asset["path"].is_file():
+                    reference_videos.append(str(asset["path"]))
+                elif asset.get("remote_url"):
+                    reference_videos.append(asset["remote_url"])
+
+        max_auds = int(spec.get("max_reference_audios", 0) or 0)
+        reference_audios: list[str] = []
+        raw_ref_audios = payload.get("reference_audios") or []
+        if isinstance(raw_ref_audios, list) and raw_ref_audios:
+            if not spec.get("supports_reference_audios"):
+                raise ValueError(f"模型 {model} 不支持参考音频（请改用 Seedance 系列、wan-3.0、magi2 或 minimax-h3）")
+            for item in raw_ref_audios[: max(1, max_auds)]:
+                val = str(item or "").strip()
+                if val.lower().startswith(("https://", "http://", "data:audio/", "data:video/mp4;base64,")):
+                    reference_audios.append(val)
+
+        lower_model = model.lower()
+        if lower_model.startswith("seedance") and task_mode in {"edit", "extend"}:
+            if len(reference_videos) != 1 or reference_urls or reference_audios or last_frame_url:
+                raise ValueError("Seedance 视频编辑与续拍延长模式必须且只能传入 1 段参考视频，不能同时混传图片或音频")
+            if resolution in {"1080p", "4k"}:
+                resolution = "720p"
+        elif lower_model.startswith("seedance") and reference_videos and resolution in {"1080p", "4k"}:
+            resolution = "720p"
+        elif lower_model == "grok-imagine-video-1.5" and resolution == "1080p" and (
+            last_frame_url or len(reference_urls) > 1 or (len(reference_urls) == 1 and grok_ref_mode == "reference")
+        ):
+            resolution = "720p"
+
+        max_total = int(spec.get("max_total_references", 20) or 20)
+        if (len(reference_urls) + len(reference_videos) + len(reference_audios)) > max_total:
+            raise ValueError(f"模型 {model} 单次最多支持 {max_total} 个参考素材")
 
         resume_task_id = clean(payload.get("resume_task_id"))
         if resume_task_id and not re.fullmatch(r"[A-Za-z0-9_.:-]{4,120}", resume_task_id):
@@ -2339,7 +2405,11 @@ class Jobs:
 
         job_id = secrets.token_hex(8)
         created_at = now_iso()
-        mode = "image-to-video" if reference_urls else task_mode if task_mode != "generate" else "text-to-video"
+        mode = (
+            task_mode
+            if task_mode != "generate"
+            else ("reference-to-video" if (reference_videos or (reference_urls and reference_audios)) else ("audio-to-video" if reference_audios else ("image-to-video" if (reference_urls or last_frame_url) else "text-to-video")))
+        )
         job = {
             "id": job_id,
             "media_type": "video",
@@ -2358,6 +2428,7 @@ class Jobs:
             "resolution": resolution,
             "seconds": seconds,
             "task_mode": task_mode,
+            **({"seed": seed_val} if seed_val is not None else {}),
             "remote_task_id": resume_task_id,
             "count": 1,
             "concurrency": 1,
@@ -2379,9 +2450,17 @@ class Jobs:
         }
         with self.lock:
             self.jobs[job_id] = job
+        media_bundle = {
+            "reference_images": reference_urls,
+            "reference_videos": reference_videos,
+            "reference_audios": reference_audios,
+            "last_frame": last_frame_url,
+            "grok_ref_mode": grok_ref_mode,
+            "seed": seed_val,
+        }
         threading.Thread(
             target=self.run_video,
-            args=(job_id, payload, connection, reference_urls, last_frame_url),
+            args=(job_id, payload, connection, media_bundle),
             daemon=True,
         ).start()
         return copy.deepcopy(job)
@@ -2391,13 +2470,14 @@ class Jobs:
         job_id: str,
         payload: dict[str, Any],
         connection: dict[str, Any],
-        reference_urls: list[str],
-        last_frame_url: str = "",
+        media_bundle: dict[str, Any],
     ) -> None:
         job = self.jobs[job_id]
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
         stem = job_output_stem(payload.get("filename") or "video", job_id)
         output = self.output_dir / f"{stem}.mp4"
+        payload_temp = CACHE_DIR / f".video-payload-{job_id}-{secrets.token_hex(3)}.json"
         command = [
             sys.executable,
             str(GENERATE_VIDEO_SCRIPT),
@@ -2413,12 +2493,9 @@ class Jobs:
             "--gallery-dir", str(self.output_dir),
             "--connection-id", job["connection_id"],
             "--connection-name", job["connection_name"],
+            "--payload-json", str(payload_temp),
             "--no-history",
         ]
-        for ref_url in reference_urls:
-            command += ["--reference-image", ref_url]
-        if last_frame_url:
-            command += ["--last-frame", last_frame_url]
         if clean(job.get("remote_task_id")):
             command += ["--resume-task-id", clean(job.get("remote_task_id"))]
         vid_timeout = _nonnegative_int(payload.get("timeout"), 0)
@@ -2431,6 +2508,11 @@ class Jobs:
         started_at = now_iso()
         job.update(status="running", started_at=started_at, updated_at=started_at)
         try:
+            payload_temp.write_text(json.dumps(media_bundle, ensure_ascii=False), encoding="utf-8")
+            try:
+                os.chmod(payload_temp, 0o600)
+            except OSError:
+                pass
             environment = os.environ.copy()
             environment["KLONG_API_KEY"] = connection["api_key"]
             environment["KLONG_BASE_URL"] = connection["base_url"]
@@ -2497,6 +2579,8 @@ class Jobs:
         except OSError as exc:
             completed_at = now_iso()
             job.update(status="failed", updated_at=completed_at, completed_at=completed_at, error=str(exc)[:1000])
+        finally:
+            payload_temp.unlink(missing_ok=True)
 
     def _create_image_job(
         self,

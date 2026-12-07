@@ -63,23 +63,41 @@ python3 <skill-dir>/scripts/generate.py \
 
 ---
 
-## 3. 视频生成、编辑与首尾帧控制 (`scripts/generate_video.py`)
+## 3. 视频生成、多模态参考、编辑与延长 (`scripts/generate_video.py`)
 
-通过统一异步接口（`POST /v1/videos` -> 轮询 `/v1/videos/{id}` -> 下载 `/v1/videos/{id}/content`）支持全站 **11 款视频模型**：
-- `seedance2.5` / `seedance2.5-flash` / `seedance2.5-flash-fixed` / `seedance2.0` / `seedance2.0-fast` / `seedance2.0-mini`（支持 `--task-mode generate|edit|extend`；`seedance2.0` 与 `seedance2.5-flash-fixed` 支持 `--last-frame`）
-- `grok-imagine-video-1.5`（1-15s，支持最多 14 张 `--reference-image`、首尾帧 `--last-frame`，仅传单张首帧时提示词可省略）
-- `wan-3.0`（2-30s，480p/720p/1080p）
-- `magi2`（4-30s，1080p 按次计费）
-- `minimax-h3`（3-15s，480p/768p/1088p/1440p，支持 `--style 1|2|3|4` 文戏/武戏风格）
-- `muse-video`（720p/1080p 轻量视频）
+通过统一异步接口（`POST /v1/videos` -> 轮询 `/v1/videos/{id}` -> 下载 `/v1/videos/{id}/content`）完整对齐 `docs.klong.lat` 全站 **11 款视频模型**：
+- **Seedance 全系 6 款**（`seedance2.5`、`seedance2.5-flash`、`seedance2.5-flash-fixed` 支持 `4-30s`；`seedance2.0`、`seedance2.0-fast`、`seedance2.0-mini` 支持 `4-15s`）：
+  - 支持多模态参考：`--reference-image`（`2.5`/`2.5-flash` 最多 30 张，`2.5-flash-fixed` 10 张，`2.0*` 9 张）、`--reference-video`（`2.5`/`2.5-flash` 最多 10 段，`2.5-flash-fixed` 5 段，`2.0*` 3 段）、`--reference-audio`（同上），提示词可用 `@图1`、`@视频1`、`@音频1` 引用；
+  - 支持 `--task-mode generate|edit|extend`（`edit` 视频编辑与 `extend` 续拍延长必须且只能传 1 段 `--reference-video`，自动适配 `720p`/`480p`）；
+  - `seedance2.0` 与 `seedance2.5-flash-fixed` 支持 `--first-frame` + `--last-frame` 首尾帧精准控制；`seedance2.0` 与 `seedance2.5` 常规文/图/音频生成最高支持 `1080p` 与 `4k`。
+- **Grok Imagine Video 1.5**（`grok-imagine-video-1.5`，`1-15s`）：支持首帧 + `--last-frame` 尾帧、最多 14 张 `--reference-image`（仅传单张首帧时提示词可省略且支持 `1080p`；传尾帧或多参考图最高 `720p`）。
+- **Wan 3.0**（`wan-3.0`，`2-30s`，`480p/720p/1080p`）：支持最多 10 张 `--reference-image`、5 段 `--reference-video`、5 段 `--reference-audio`。
+- **MAGI-2**（`magi2`，`4-30s`，固定 `1080p` 按次一口价）：支持最多 10 张 `--reference-image`、5 段 `--reference-video`、5 段 `--reference-audio`。
+- **MiniMax H3**（`minimax-h3`，`3-15s`，`480p/768p/1088p/1440p`）：支持最多 9 张 `--reference-image` + 3 段 `--reference-audio`（提示词可用 `<Picture 1>`、`<Audio 1>` 引用）、`--style 1|2|3|4` 文戏/武戏风格与 `--seed` 随机种子。
+- **Muse Video**（`muse-video`，`720p/1080p` 按次计费）：支持最多 10 张 `--reference-image`，自动检测 `muse_status` 防盲目重提。
+
+所有媒体参数（`--reference-image`、`--reference-video`、`--reference-audio`、`--first-frame`、`--last-frame`）均直接支持 **本地文件路径**、**公网 HTTPS URL** 或 **Data URL**。
 
 ```bash
+# 多模态参考（图 + 参考视频 + 参考音频）
 python3 <skill-dir>/scripts/generate_video.py \
   --model seedance2.5 \
-  --prompt "雨夜霓虹街道，穿风衣的主角走过积水倒影，电影感缓慢推镜" \
-  --seconds 5 \
+  --prompt "让 @图1 中的主角按照 @视频1 的运镜节奏行走，卡点贴合 @音频1" \
+  --reference-image ./character.png \
+  --reference-video ./camera_motion.mp4 \
+  --reference-audio ./beat.mp3 \
+  --seconds 8 \
   --resolution 720p \
   --aspect-ratio 16:9
+
+# Seedance 视频续拍延长 (extend)
+python3 <skill-dir>/scripts/generate_video.py \
+  --model seedance2.5 \
+  --task-mode extend \
+  --reference-video ./source.mp4 \
+  --prompt "沿用 @视频1 的画面风格与镜头运动，从结尾自然续拍 5 秒" \
+  --seconds 5 \
+  --resolution 720p
 ```
 
 脚本会在 `stderr` 实时汇报排队与渲染进度，完成后在 `stdout` 输出结构化任务 JSON 并将 `.mp4` 归档至共享作品目录。
