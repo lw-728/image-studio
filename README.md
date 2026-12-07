@@ -7,7 +7,7 @@
 <p align="center">面向创作者与开发者的开源 AI 多智能体 + 全系图像生成 + 全系视频生成 + 提示词库一体化工作台 &amp; Agent Skills。</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.1.1-111827" alt="Version v1.1.1" />
+  <img src="https://img.shields.io/badge/version-v1.1.2-111827" alt="Version v1.1.2" />
   <img src="https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Docker-Multi--Arch-2496ED?logo=docker&logoColor=white" alt="Docker Ready" />
@@ -92,10 +92,10 @@ curl -fsSL https://raw.githubusercontent.com/yukkcat/klong-studio/main/deploy/in
 直接把下面这段指令复制发给你的 **Claude Code / Codex / Antigravity / Cursor / 1Panel 助手**：
 
 ```text
-请参考 https://raw.githubusercontent.com/yukkcat/klong-studio/main/docs/deploy.md 帮我一键部署「小恐龙工作台 (Klong Studio)」，不要影响现有服务；若配置 OpenResty / Nginx 反向代理请将 proxy_read_timeout 与 proxy_send_timeout 设为 600s。
+请参考 https://raw.githubusercontent.com/yukkcat/klong-studio/main/docs/deploy.md 帮我部署「小恐龙工作台 (Klong Studio)」：执行任何安装或配置命令前请先列出目标目录与即将执行的命令并征得我确认，不要使用 sudo 提权，也不要影响现有服务。若是云服务器或需配置公网反向代理，必须使用零宿主机权限的 Docker 镜像模式（OpenResty / Nginx 请将 proxy_read_timeout 与 proxy_send_timeout 设为 600s）；若是个人电脑联动本地 CLI，仅限监听 127.0.0.1:8765 本机回环，严禁暴露到公网。
 ```
 
-> 完整 1Panel 编排截图级步骤、反向代理防超时配置与多端指南请查看：[docs/deploy.md](./docs/deploy.md)。
+> **安全边界提示**：公网服务器部署请始终使用零宿主机权限的 Docker 镜像；本机 Python + 本地 CLI 联动模式会继承当前系统用户的终端与文件权限，仅限个人电脑 `127.0.0.1` 本机使用，切勿反代或穿透到公网。完整 1Panel 编排步骤、反向代理防超时配置与多端指南请查看：[docs/deploy.md](./docs/deploy.md)。
 
 ### 方式三：手动 Docker Compose（免克隆源码，单文件即起）
 

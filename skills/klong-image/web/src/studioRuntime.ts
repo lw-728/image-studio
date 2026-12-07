@@ -2554,22 +2554,43 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private browserSetupPrompts(): Record<string, string> {
-    const baseCmd = (
-      '请帮我在本机启动「小恐龙工作台 (Klong Studio)」桌面联动版，并自动挂载生图与视频 Skill：\n'
-      + '1. 若本机尚未拉取仓库，请克隆 `https://github.com/yukkcat/klong-studio.git`，并将 `skills/klong-image` 软链接到全局技能目录（`~/.codex/skills/klong-image`、`~/.claude/skills/klong-image`、`~/.gemini/antigravity/skills/klong-image`）。\n'
-      + '2. 在后台启动本地桥接服务：`python3 skills/klong-image/scripts/prompt_studio.py`（默认监听 `http://127.0.0.1:8765`），即可在工作台内直接切换调用本机 Codex / Claude Code / Antigravity。'
+    const guardrails = (
+      '【安全与权限边界（请严格遵守）】\n'
+      + '- 先向我列出将要创建的目录、软链路径与启动命令，经我确认后再执行，不要静默安装全局组件；\n'
+      + '- 全程仅在当前个人用户目录操作，严禁使用 sudo 或管理员提权，不修改无关项目或系统全局配置；\n'
+      + '- 仅监听本机回环地址 127.0.0.1:8765 供本机浏览器自用，严禁绑定 0.0.0.0 或配置公网反向代理、内网穿透（若当前为远程服务器，请停止 Python 部署并改用无宿主机命令权限的 Docker 镜像版）。\n\n'
+    )
+    const buildFor = (targetNote: string, linkCmd: string) => (
+      `请帮我在当前个人电脑上部署「小恐龙工作台 (Klong Studio)」本地桌面联动版（${targetNote}）：\n\n`
+      + guardrails
+      + '【执行步骤】\n'
+      + '1. 将 `https://github.com/yukkcat/klong-studio.git` 克隆到 `~/klong-studio`（若已存在则先询问我是否执行 `git pull` 更新）。\n'
+      + `2. ${linkCmd}\n`
+      + '3. 启动本地回环桥接服务：`python3 ~/klong-studio/skills/klong-image/scripts/prompt_studio.py --host 127.0.0.1 --port 8765`，确认 `http://127.0.0.1:8765/api/health` 正常后告知我本机访问地址。'
     )
     return {
-      all: baseCmd,
-      agy: baseCmd,
-      codex: baseCmd,
-      claude: baseCmd,
+      all: buildFor(
+        '按需联动本机 Codex / Claude Code / Antigravity',
+        '检查本机已安装的智能体目录，仅对已存在的目录建立软链接（`~/.codex/skills/klong-image`、`~/.claude/skills/klong-image`、`~/.gemini/antigravity/skills/klong-image` -> `~/klong-studio/skills/klong-image`）。',
+      ),
+      agy: buildFor(
+        '联动本机 Antigravity',
+        '将 `~/klong-studio/skills/klong-image` 软链接到 `~/.gemini/antigravity/skills/klong-image`（若缺少 `agy` 命令请先提示我确认是否安装官方桥接器）。',
+      ),
+      codex: buildFor(
+        '联动本机 Codex',
+        '将 `~/klong-studio/skills/klong-image` 软链接到 `~/.codex/skills/klong-image`（若缺少 `codex` CLI 请先提示我确认后再安装）。',
+      ),
+      claude: buildFor(
+        '联动本机 Claude Code',
+        '将 `~/klong-studio/skills/klong-image` 软链接到 `~/.claude/skills/klong-image`（若缺少 `claude` CLI 请先提示我确认后再安装）。',
+      ),
     }
   }
 
   private browserAgentRuntimes() {
     const prompts = this.browserSetupPrompts()
-    const cloudNote = '云端多用户版出于安全隔离无法跨网调用你电脑上的本地命令行程序；在自己电脑启动本地版即可直接联动。'
+    const cloudNote = '云端网页版运行在浏览器沙盒中（零本机终端权限）；如需联动本机 CLI 智能体，仅建议在你自己的个人电脑上按最小权限启动 127.0.0.1 本地回环版，切勿暴露到公网。'
     return [
       {
         id: 'api',

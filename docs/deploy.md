@@ -19,14 +19,20 @@
 4. 验证容器健康运行并告诉我最终访问地址与一键更新命令。
 ```
 
-### 2. 发给 AI：在自己电脑（macOS / Windows / Linux）部署并联动 CLI 智能体
+### 2. 发给 AI：在自己个人电脑（macOS / Windows / Linux）部署并联动 CLI 智能体
+
+> **安全边界提醒**：本地 Python 模式会直接桥接本机 `Codex / Claude Code / Antigravity` 命令行（具备本机文件读写与命令执行权限），**仅限在个人电脑 `127.0.0.1` 本机回环自用**，严禁通过反向代理或内网穿透暴露到公网；公网服务器部署请一律使用上方第一种 **Docker 容器版**。
 
 ```text
-请帮我在本机安装并启动「小恐龙工作台 (Klong Studio)」，同时挂载 Agent Skill：
-1. 将 https://github.com/yukkcat/klong-studio.git 克隆到 ~/klong-studio（若已存在则 git pull 更新）。
-2. 将仓库内的 skills/klong-image 软链或复制到本机 ~/.codex/skills/klong-image、~/.claude/skills/klong-image 和 ~/.gemini/antigravity/skills/klong-image。
-3. 在后台启动工作台服务：python3 ~/klong-studio/skills/klong-image/scripts/prompt_studio.py --port 8765
-4. 确认 http://127.0.0.1:8765/api/health 返回正常后告诉我访问链接。
+请帮我在当前个人电脑上部署并启动「小恐龙工作台 (Klong Studio)」桌面联动版，并遵守以下安全约束：
+- 先向我列出将要创建的目录、软链路径与启动命令，经我确认后再执行，全程不使用 sudo 或管理员提权；
+- 仅绑定本机回环地址 127.0.0.1:8765 供本机浏览器访问，严禁绑定 0.0.0.0 或配置公网反代/内网穿透（若当前为远程服务器，请停止并改用 Docker 容器版）。
+
+步骤：
+1. 将 https://github.com/yukkcat/klong-studio.git 克隆到 ~/klong-studio（若已存在则先确认后 git pull 更新）。
+2. 按需将 ~/klong-studio/skills/klong-image 软链或同步到本机已安装的智能体技能目录（~/.codex/skills/klong-image、~/.claude/skills/klong-image、~/.gemini/antigravity/skills/klong-image）。
+3. 启动本地服务：python3 ~/klong-studio/skills/klong-image/scripts/prompt_studio.py --host 127.0.0.1 --port 8765
+4. 确认 http://127.0.0.1:8765/api/health 返回正常后告诉我本机访问链接。
 ```
 
 ---

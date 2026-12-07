@@ -4579,3 +4579,57 @@ a {
     max-width: none;
   }
 }
+
+/* Local CLI High-Privilege Security Boundary Notice */
+.ka-security-notice {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: var(--st-text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ka-security-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #f59e0b;
+}
+[data-theme='light'] .ka-security-notice-head {
+  color: #b45309;
+}
+.ka-security-notice-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ka-security-notice-list code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.12);
+  color: inherit;
+}
+.ka-cli-priv-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 7px;
+  width: 100%;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #d97706;
+  opacity: 0.92;
+}
+[data-theme='dark'] .ka-cli-priv-hint {
+  color: #fbbf24;
+  opacity: 0.85;
+}

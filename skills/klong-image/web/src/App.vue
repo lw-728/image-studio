@@ -632,7 +632,15 @@
                       type="button"
                       class="ka-composer-pill-btn"
                       :class="{ 'is-auto-mode': agentApprovalMode === 'auto' }"
-                      :title="agentApprovalMode === 'manual' ? '当前：调用生图/视频前滑出右侧面板选模型与参数（点击切换自动执行）' : '当前：免询问直接调用工具（点击切换手动审批）'"
+                      :title="
+                        runtimeMode === 'local' && agentEngine !== 'api'
+                          ? (agentApprovalMode === 'manual'
+                              ? '当前：本机 CLI 默认受控模式（点击切换为自动执行并允许在作品目录内直接写入）'
+                              : '当前：本机 CLI 自动执行模式（拥有本地脚本执行与作品目录写入权限，点击切回受控模式）')
+                          : (agentApprovalMode === 'manual'
+                              ? '当前：调用生图/视频前滑出右侧面板选模型与参数（点击切换自动执行）'
+                              : '当前：免询问直接调用工具（点击切换手动审批）')
+                      "
                       @click="toggleAgentApprovalMode"
                     >
                       <Icon :icon="agentApprovalMode === 'manual' ? 'lucide:shield-check' : 'lucide:zap'" width="13" height="13" />
@@ -670,6 +678,10 @@
                     <Icon icon="lucide:arrow-up" width="16" height="16" />
                   </button>
                 </div>
+              </div>
+              <div v-if="runtimeMode === 'local' && agentEngine !== 'api'" class="ka-cli-priv-hint">
+                <Icon icon="lucide:shield-alert" width="12.5" height="12.5" style="flex-shrink: 0" />
+                <span>本机 CLI 高权限模式：当前直连本地终端环境（工作目录已隔离至作品输出夹，仅限 127.0.0.1 本机自用，切勿公网暴露）</span>
               </div>
             </div>
           </div>
@@ -1945,12 +1957,25 @@
           </div>
 
           <form class="ka-modal-main" @submit.prevent="saveAndDetectCliEngine">
+            <!-- Security & High-Privilege Boundary Warning -->
+            <div class="ka-security-notice" role="note">
+              <div class="ka-security-notice-head">
+                <Icon icon="lucide:shield-alert" width="14.5" height="14.5" style="flex-shrink: 0" />
+                <strong>本地部署高权限与安全边界提醒</strong>
+              </div>
+              <ul class="ka-security-notice-list">
+                <li><strong>日常创作免本地部署</strong>：仅需对话、生图与生成视频时，直接使用云端网页版即可（浏览器沙盒隔离，零本机权限）。</li>
+                <li><strong>本机终端高权限</strong>：本地 Python 版会直接调用你电脑上的 <code>Codex / Claude Code / Antigravity</code> CLI，具备读写本地输出目录、执行脚本及复用本机登录凭证的权限。</li>
+                <li><strong>严禁暴露至公网</strong>：本地版已锁定 <code>127.0.0.1</code> 本机回环自用，<strong>切勿通过内网穿透或反向代理对外开放</strong>；远程服务器部署请一律使用无宿主机权限的 Docker 容器版。</li>
+              </ul>
+            </div>
+
             <!-- Featured Card: One-Click Copy Prompt to Send to AI -->
             <div class="ka-ai-setup-card">
               <div class="ka-ai-setup-head">
                 <div class="ka-ai-setup-title">
                   <Icon icon="lucide:wand-sparkles" width="15" height="15" />
-                  <span>一键复制文案，发给你的 AI 自动配好</span>
+                  <span>一键复制受控提示词，发给本机 AI 按需配置</span>
                 </div>
                 <button
                   type="button"
@@ -1958,14 +1983,14 @@
                   @click="copyAiSetupPrompt"
                 >
                   <Icon :icon="copiedSetupPrompt ? 'lucide:check' : 'lucide:copy'" width="13" height="13" />
-                  <span>{{ copiedSetupPrompt ? '已复制！去粘贴发给 AI' : '复制文案发给 AI' }}</span>
+                  <span>{{ copiedSetupPrompt ? '已复制！去粘贴发给 AI' : '复制受控配置文案' }}</span>
                 </button>
               </div>
               <p class="ka-ai-setup-desc">
                 {{
                   runtimeMode === 'browser'
-                    ? '当前为云端多用户网页版，已内置「小恐龙 Agent」（配置含对话模型的分组密钥即可对话与调度生图/视频）。如需连接你个人电脑上的 Codex、Claude Code 或 Antigravity，请将下方文案粘贴发给本地 AI 助手即可一键拉起桌面版：'
-                    : '无需手动敲命令或找目录——把下方指令直接粘贴发给 Antigravity、Codex 或 Claude Code 对话框，AI 会自动帮你装好桥接器并挂载小恐龙生图与视频 Skill。'
+                    ? '下方提示词已内置「先列清单确认、禁用 sudo 提权、锁死 127.0.0.1 回环」三重约束。若你确认要在个人电脑联动本机 CLI，可复制发给本地 AI 助手按需执行：'
+                    : '下方提示词已内置「先列清单确认、禁用 sudo 提权、工作目录隔离」安全约束。可粘贴发给本机 Antigravity、Codex 或 Claude Code 按确认流程挂载 Skill：'
                 }}
               </p>
               <pre class="ka-ai-setup-pre">{{ currentSetupPromptText }}</pre>

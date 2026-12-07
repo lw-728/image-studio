@@ -1030,78 +1030,88 @@ def _discover_engine_models(engine_id: str, bin_path: str = "") -> dict[str, Any
 
 
 def build_ai_setup_prompts(output_dir: Path | None = None) -> dict[str, str]:
-    """Build copy-ready instructions the user can paste into Antigravity / Codex / Claude Code to auto-configure everything."""
+    """Build safety-guarded instructions the user can paste into Antigravity / Codex / Claude Code."""
     skill_dir = str(SKILL_DIR.resolve())
     out_dir = str((output_dir or (SKILL_DIR.parent.parent / "outputs" / "prompt-studio")).resolve())
     is_win = sys.platform == "win32"
+    guardrails = (
+        "【安全与权限边界（请严格遵守）】\n"
+        "- 执行任何全局 CLI 安装或创建目录软链前，请先向我列出变更路径与命令，经我确认后再执行；\n"
+        "- 全程仅在当前个人用户目录操作，严禁使用 sudo / 管理员提权，不修改无关项目或系统全局配置；\n"
+        "- 工作台本地服务仅限绑定 127.0.0.1 本机回环自用，严禁暴露到局域网、公网反向代理或内网穿透。\n\n"
+    )
 
     if is_win:
         agy_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Antigravity 打通并自动完成配置：\n"
-            "1. 检查 `agy --version` 是否可用；若未安装命令行桥接器，请执行：\n"
-            '   `powershell -NoProfile -Command "irm https://antigravity.google/cli/install.ps1 | iex"`\n'
-            f"2. 将小恐龙生图与视频 Skill 目录 `{skill_dir}` 软链接或复制到 `%USERPROFILE%\\.gemini\\antigravity\\skills\\klong-image`。\n"
-            f"3. 运行 `python \"{skill_dir}\\scripts\\generate.py\" --help` 验证脚本可用，并确认共享作品目录 `{out_dir}` 可读写。\n"
-            "完成后请直接回复我：已完成 Antigravity 桥接与小恐龙 Skill 配置。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Antigravity 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查 `agy --version` 是否可用；若未安装，请先询问我确认是否执行官方安装脚本 `irm https://antigravity.google/cli/install.ps1 | iex`。\n"
+            + f"2. 经我确认后，将 Skill 目录 `{skill_dir}` 软链接或同步到 `%USERPROFILE%\\.gemini\\antigravity\\skills\\klong-image`。\n"
+            + f"3. 运行 `python \"{skill_dir}\\scripts\\generate.py\" --help` 验证脚本可用，并确认独立作品目录 `{out_dir}` 可读写。"
         )
         codex_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Codex 打通并自动完成配置：\n"
-            "1. 检查 `codex --version` 是否可用；若未安装 CLI，请执行：`npm install -g @openai/codex`。\n"
-            f"2. 将小恐龙生图与视频 Skill 目录 `{skill_dir}` 链接或同步到 `%USERPROFILE%\\.codex\\skills\\klong-image`。\n"
-            f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 可正常输出，共享作品目录为 `{out_dir}`。\n"
-            "完成后请回复我：已完成 Codex 与小恐龙工作台联动配置。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Codex 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查 `codex --version` 是否可用；若未安装 CLI，请先询问我确认是否安装 `@openai/codex`。\n"
+            + f"2. 经我确认后，将 Skill 目录 `{skill_dir}` 链接或同步到 `%USERPROFILE%\\.codex\\skills\\klong-image`。\n"
+            + f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 正常输出，独立作品目录为 `{out_dir}`。"
         )
         claude_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Claude Code 打通并自动完成配置：\n"
-            "1. 检查 `claude --version` 是否可用；若未安装 CLI，请执行：`npm install -g @anthropic-ai/claude-code`。\n"
-            f"2. 将小恐龙生图与视频 Skill 目录 `{skill_dir}` 链接或同步到 `%USERPROFILE%\\.claude\\skills\\klong-image`。\n"
-            f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 可正常输出，共享作品目录为 `{out_dir}`。\n"
-            "完成后请回复我：已完成 Claude Code 与小恐龙工作台联动配置。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Claude Code 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查 `claude --version` 是否可用；若未安装 CLI，请先询问我确认是否安装 `@anthropic-ai/claude-code`。\n"
+            + f"2. 经我确认后，将 Skill 目录 `{skill_dir}` 链接或同步到 `%USERPROFILE%\\.claude\\skills\\klong-image`。\n"
+            + f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 正常输出，独立作品目录为 `{out_dir}`。"
         )
         all_prompt = (
-            "请帮我在本机自动完成「小恐龙工作台 (Klong Studio)」的本地智能体连接与 Skill 挂载：\n"
-            "1. 依次检查本机 `agy` (Antigravity)、`codex`、`claude` 命令是否就绪；对已安装对应桌面端但缺少命令行桥接器的环境自动补齐 CLI。\n"
-            f"2. 将小恐龙 Skill 目录 `{skill_dir}` 挂载到已存在的智能体 Skills 目录（`~/.gemini/antigravity/skills/klong-image`、`~/.codex/skills/klong-image`、`~/.claude/skills/klong-image`）。\n"
-            f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 正常，确认共享作品目录 `{out_dir}` 可读写，并告诉我哪些智能体已就绪。"
+            "请帮我在本机配置「小恐龙工作台 (Klong Studio)」本地智能体连接与 Skill 挂载：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 依次检查本机 `agy` (Antigravity)、`codex`、`claude` 是否已安装；若有缺失，先列出缺失项询问我是否需要安装。\n"
+            + f"2. 经我确认后，仅针对本机已安装的智能体，将 `{skill_dir}` 挂载到对应技能目录（`~/.gemini/antigravity/skills/klong-image`、`~/.codex/skills/klong-image`、`~/.claude/skills/klong-image`）。\n"
+            + f"3. 验证 `python \"{skill_dir}\\scripts\\generate.py\" --help` 正常并确认独立作品目录 `{out_dir}` 可读写，最后汇总已就绪的智能体。"
         )
     else:
         agy_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Antigravity 打通并自动完成配置（可直接执行终端命令）：\n"
-            "1. 检查 `~/.local/bin/agy` 或 `agy --version` 是否可用；若未安装官方无头命令行桥接器，请执行：\n"
-            "   `curl -fsSL https://antigravity.google/cli/install.sh | bash`\n"
-            f"2. 将小恐龙生图/视频 Skill 挂载到 Antigravity 全局技能目录：\n"
-            f"   `mkdir -p ~/.gemini/antigravity/skills && ln -sfn \"{skill_dir}\" ~/.gemini/antigravity/skills/klong-image`\n"
-            f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保共享作品目录 `{out_dir}` 存在。\n"
-            "完成后请简短告诉我结果，我回工作台即可直接选用 Antigravity 对话与生图。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Antigravity 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查 `~/.local/bin/agy` 或 `agy --version` 是否可用；若未安装，请先询问我确认是否执行官方安装命令 `curl -fsSL https://antigravity.google/cli/install.sh | bash`。\n"
+            + f"2. 经我确认后，将 Skill 软链接到用户级技能目录：\n"
+            + f"   `mkdir -p ~/.gemini/antigravity/skills && ln -sfn \"{skill_dir}\" ~/.gemini/antigravity/skills/klong-image`\n"
+            + f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保独立作品目录 `{out_dir}` 存在。"
         )
         codex_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Codex 打通并自动完成配置（可直接执行终端命令）：\n"
-            "1. 检查本机 Codex CLI（`codex --version` 或 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex --version`）；若均不存在，请执行 `npm install -g --prefix ~/.local @openai/codex`。\n"
-            f"2. 将小恐龙生图/视频 Skill 挂载到 Codex 全局技能目录：\n"
-            f"   `mkdir -p ~/.codex/skills && ln -sfn \"{skill_dir}\" ~/.codex/skills/klong-image`\n"
-            f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保共享作品目录 `{out_dir}` 存在。\n"
-            "完成后请简短告诉我结果，我回工作台即可直接切换 Codex 模型与思考档位对话。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Codex 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查本机 Codex CLI（`codex --version` 或 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex --version`）；若不存在，请先询问我确认是否执行 `npm install -g --prefix ~/.local @openai/codex`。\n"
+            + f"2. 经我确认后，将 Skill 软链接到用户级技能目录：\n"
+            + f"   `mkdir -p ~/.codex/skills && ln -sfn \"{skill_dir}\" ~/.codex/skills/klong-image`\n"
+            + f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保独立作品目录 `{out_dir}` 存在。"
         )
         claude_prompt = (
-            "请帮我把「小恐龙工作台 (Klong Studio)」与本机 Claude Code 打通并自动完成配置（可直接执行终端命令）：\n"
-            "1. 检查 `claude --version` 或 `~/.local/bin/claude --version`；若未安装，请执行 `npm install -g --prefix ~/.local @anthropic-ai/claude-code`（会自动复用 `~/.claude` 与 CC Switch 供应商配置）。\n"
-            f"2. 将小恐龙生图/视频 Skill 挂载到 Claude Code 全局技能目录：\n"
-            f"   `mkdir -p ~/.claude/skills && ln -sfn \"{skill_dir}\" ~/.claude/skills/klong-image`\n"
-            f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保共享作品目录 `{out_dir}` 存在。\n"
-            "完成后请简短告诉我结果，我回工作台点一下重新检测即可使用。"
+            "请帮我将「小恐龙工作台 (Klong Studio)」与本机 Claude Code 打通：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 检查 `claude --version` 或 `~/.local/bin/claude --version`；若未安装，请先询问我确认是否执行 `npm install -g --prefix ~/.local @anthropic-ai/claude-code`。\n"
+            + f"2. 经我确认后，将 Skill 软链接到用户级技能目录：\n"
+            + f"   `mkdir -p ~/.claude/skills && ln -sfn \"{skill_dir}\" ~/.claude/skills/klong-image`\n"
+            + f"3. 执行 `python3 \"{skill_dir}/scripts/generate.py\" --help` 验证脚本就绪，并确保独立作品目录 `{out_dir}` 存在。"
         )
         all_prompt = (
-            "请帮我在本机一键配齐「小恐龙工作台 (Klong Studio)」的智能体桥接与 Skill 联动（可直接执行命令，无需逐条询问）：\n"
-            "1. 检测并按需补齐本机命令行桥接器：\n"
-            "   - 若已装 `/Applications/Antigravity.app` 但没有 `agy`，执行 `curl -fsSL https://antigravity.google/cli/install.sh | bash`\n"
-            "   - 若存在 `~/.claude` 或 `/Applications/CC Switch.app` 但没有 `claude`，执行 `npm install -g --prefix ~/.local @anthropic-ai/claude-code`\n"
-            "   - 检查 `codex`（含 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`）是否可用\n"
-            f"2. 将小恐龙工作台生图/视频 Skill 软链接到本机智能体全局技能目录：\n"
-            f"   `mkdir -p ~/.gemini/antigravity/skills ~/.codex/skills ~/.claude/skills`\n"
-            f"   `ln -sfn \"{skill_dir}\" ~/.gemini/antigravity/skills/klong-image`\n"
-            f"   `ln -sfn \"{skill_dir}\" ~/.codex/skills/klong-image`\n"
-            f"   `ln -sfn \"{skill_dir}\" ~/.claude/skills/klong-image`\n"
-            f"3. 验证 `python3 \"{skill_dir}/scripts/generate.py\" --help` 与共享作品目录 `{out_dir}`，最后汇总告诉我已就绪的智能体列表。"
+            "请帮我在本机配置「小恐龙工作台 (Klong Studio)」的智能体桥接与 Skill 联动：\n\n"
+            + guardrails
+            + "【检查与配置步骤】\n"
+            + "1. 先只读检查本机 `agy`、`codex`、`claude` 命令是否可用；若有缺失，请先列出缺失项并询问我是否需要补装对应 CLI。\n"
+            + f"2. 经我确认后，仅针对本机已启用的智能体建立用户级 Skill 软链：\n"
+            + f"   - Antigravity: `mkdir -p ~/.gemini/antigravity/skills && ln -sfn \"{skill_dir}\" ~/.gemini/antigravity/skills/klong-image`\n"
+            + f"   - Codex: `mkdir -p ~/.codex/skills && ln -sfn \"{skill_dir}\" ~/.codex/skills/klong-image`\n"
+            + f"   - Claude Code: `mkdir -p ~/.claude/skills && ln -sfn \"{skill_dir}\" ~/.claude/skills/klong-image`\n"
+            + f"3. 验证 `python3 \"{skill_dir}/scripts/generate.py\" --help` 与独立作品目录 `{out_dir}`，最后告诉我已就绪的智能体列表。"
         )
 
     return {
@@ -3026,7 +3036,9 @@ class AgentManager:
         elif attached_paths:
             full_prompt = f"[附带参考图路径: {', '.join(attached_paths)}]\n\n{user_prompt}"
 
-        workspace_dir = SKILL_DIR.parent.parent if (SKILL_DIR.parent.parent / ".git").exists() else self.output_dir
+        # Isolate CLI working directory strictly to the dedicated output folder rather than the git repository root
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        workspace_dir = self.output_dir
         env = _build_enriched_env()
         env["KLONG_OUTPUT_DIR"] = str(self.output_dir)
 
