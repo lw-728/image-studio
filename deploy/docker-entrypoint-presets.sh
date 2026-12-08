@@ -5,16 +5,16 @@ if [ -z "${KLONG_TEST_OUT_DIR:-}" ]; then
   mkdir -p /etc/klong
 fi
 
-RPM="${KLONG_PRESET_RPM:-15}"
+RPM="${KLONG_PRESET_RPM:-6}"
 case "$RPM" in
-  ''|*[!0-9]*) RPM=15 ;;
+  ''|*[!0-9]*) RPM=6 ;;
 esac
 if [ "$RPM" -lt 1 ]; then RPM=1; fi
 if [ "$RPM" -gt 600 ]; then RPM=600; fi
 
-MAX_CONC="${KLONG_PRESET_CONCURRENCY:-2}"
+MAX_CONC="${KLONG_PRESET_CONCURRENCY:-1}"
 case "$MAX_CONC" in
-  ''|*[!0-9]*) MAX_CONC=2 ;;
+  ''|*[!0-9]*) MAX_CONC=1 ;;
 esac
 if [ "$MAX_CONC" -lt 1 ]; then MAX_CONC=1; fi
 if [ "$MAX_CONC" -gt 8 ]; then MAX_CONC=8; fi
@@ -63,9 +63,9 @@ function nginx_escape(s,    out) {
 }
 BEGIN {
   rpm = ENVIRON["RPM"] + 0
-  if (rpm < 1) rpm = 15
+  if (rpm < 1) rpm = 6
   def_conc = ENVIRON["MAX_CONC"] + 0
-  if (def_conc < 1) def_conc = 2
+  if (def_conc < 1) def_conc = 1
   global_url = strip_base_url(ENVIRON["KLONG_BASE_URL"])
 
   count = 0
@@ -142,7 +142,8 @@ BEGIN {
   print "    \"cross-site\" 1;" >> conf
   print "    default      0;" >> conf
   print "}" >> conf
-  printf "limit_req_zone $klong_preset_limit_key zone=klong_preset_post:10m rate=%dr/m;\n\n", rpm >> conf
+  printf "limit_req_zone $klong_preset_limit_key zone=klong_preset_post:10m rate=%dr/m;\n", rpm >> conf
+  print "limit_conn_zone $klong_preset_limit_key zone=klong_preset_conn:10m;\n" >> conf
 
   print "server {" >> conf
   print "    listen 80;" >> conf
@@ -159,7 +160,7 @@ BEGIN {
   print "    location @klong_rate_limited {" >> conf
   print "        default_type application/json;" >> conf
   print "        add_header Cache-Control \"no-store\" always;" >> conf
-  print "        return 429 " sq "{\"error\":{\"message\":\"免费福利通道请求较密集，请稍候几秒再试；您也可在右上角填入个人专属密钥解锁不限速全并发通道。\"}}" sq ";" >> conf
+  print "        return 429 " sq "{\"error\":{\"message\":\"免费体验通道限制单并发与请求频率，请等待当前任务完成后再试；在右上角填入个人密钥即可解锁高并发与多模型并行生成。\"}}" sq ";" >> conf
   print "    }" >> conf
   print "" >> conf
   print "    location = /api/presets {" >> conf
@@ -183,7 +184,9 @@ BEGIN {
     print  "        default_type application/json;" >> conf
     print  "        if ($klong_missing_header) { return 403 " sq "{\"error\":{\"message\":\"仅允许从当前工作台页面调用内置福利通道\"}}" sq "; }" >> conf
     print  "        if ($klong_cross_site) { return 403 " sq "{\"error\":{\"message\":\"拒绝跨站调用内置福利通道\"}}" sq "; }" >> conf
-    print  "        limit_req zone=klong_preset_post burst=8 nodelay;" >> conf
+    print  "        limit_conn klong_preset_conn 1;" >> conf
+    print  "        limit_conn_status 429;" >> conf
+    print  "        limit_req zone=klong_preset_post burst=2 nodelay;" >> conf
     print  "        limit_req_status 429;" >> conf
     printf "        proxy_pass %s/;\n", p_base[j] >> conf
     print  "        proxy_ssl_server_name on;" >> conf

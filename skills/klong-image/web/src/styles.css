@@ -5274,3 +5274,77 @@ a {
   opacity: 0.92;
 }
 
+.ka-parallel-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--st-border);
+  background: var(--st-inset);
+}
+
+.ka-parallel-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ka-parallel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--st-text-2);
+  padding-right: 2px;
+}
+
+.ka-parallel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--st-border);
+  background: var(--st-card);
+  color: var(--st-text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.ka-parallel-pill strong {
+  font-weight: 600;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ka-parallel-pill span {
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.ka-parallel-pill:hover {
+  border-color: var(--st-border-strong);
+  color: var(--st-text);
+}
+
+.ka-parallel-pill.active {
+  border-color: var(--st-accent, var(--st-text));
+  background: var(--st-surface);
+  color: var(--st-text);
+}
+
+.ka-parallel-hint {
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+

@@ -504,6 +504,7 @@
                                   download
                                   class="ka-btn sm primary"
                                   style="margin-left: auto"
+                                  @click.prevent.stop="downloadMediaFile(agentJobsById[jref.id].result.images[0].url, agentJobsById[jref.id].result.images[0].output || `klong-image-${jref.id}.png`)"
                                 >
                                   <Icon icon="lucide:download" width="13" height="13" />下载原图
                                 </a>
@@ -513,6 +514,7 @@
                                   :href="downloadHref(agentJobsById[jref.id].result.videos[0].url)"
                                   download
                                   class="ka-btn sm primary"
+                                  @click.prevent.stop="downloadMediaFile(agentJobsById[jref.id].result.videos[0].url, agentJobsById[jref.id].result.videos[0].output || `klong-video-${jref.id}.mp4`)"
                                 >
                                   <Icon icon="lucide:download" width="13" height="13" />下载视频
                                 </a>
@@ -740,6 +742,7 @@
             @preview-image="openGeneratedImage($event)"
             @edit-image="sendJobToImage($event)"
             @to-video="sendJobToVideo($event)"
+            @download-media="downloadMediaFile($event.url, $event.name)"
           />
         </section>
 
@@ -785,7 +788,7 @@
                 :can-upload-image="inputImages.length < MAX_INPUT_IMAGES"
                 :can-pick-gallery-image="inputImages.length < MAX_INPUT_IMAGES && allImageAssets.length > 0"
                 placeholder="描述画面主体、构图、光线与材质；输入 @ 可直接关联 @图1 / @图2… (Cmd/Ctrl + Enter 生成)"
-                @submit="!isImageBusy && (form.prompt.trim() || inputImages.length) && createJob()"
+                @submit="!isImageSubmitLocked && (form.prompt.trim() || inputImages.length) && createJob()"
                 @request-upload-image="onImageMentionRequestUpload"
                 @request-pick-gallery-image="onImageMentionRequestGallery"
                 @highlight-asset="pulseHighlightAsset"
@@ -1029,15 +1032,18 @@
             <div v-if="form.count > 1" class="ka-field">
               <div class="ka-label">
                 <span>并发策略</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">实际并发 {{ resolveConcurrencyChoice(form.model, form.count, concurrencyMode) }}</small>
+                <small style="font-weight: 400; color: var(--st-text-3)">
+                  {{ isImageOnPreset ? '体验通道限 1 并发（自有密钥支持 16 并发）' : `实际并发 ${resolveConcurrencyChoice(form.model, form.count, concurrencyMode)}` }}
+                </small>
               </div>
               <SegmentedTabs
-                v-model="concurrencyMode"
+                :model-value="isImageOnPreset ? '1' : concurrencyMode"
                 :options="concurrencyModeOptions"
                 variant="capsule"
                 size="sm"
                 block
                 aria-label="并发策略"
+                @update:model-value="!isImageOnPreset && (concurrencyMode = String($event))"
               />
             </div>
 
@@ -1104,16 +1110,18 @@
             <button
               type="button"
               class="ka-btn primary ka-submit-cta"
-              :disabled="isImageBusy || (!form.prompt.trim() && !inputImages.length)"
+              :disabled="isImageSubmitLocked || (!form.prompt.trim() && !inputImages.length)"
               :title="imageCostEstimate.tooltip || undefined"
               @click="createJob"
             >
-              <Icon v-if="isImageBusy" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+              <Icon v-if="isImageSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
               <span>
                 {{
-                  isImageBusy
-                    ? `生成中 (${elapsed}s)`
-                    : (imageCostEstimate.ctaSuffix ? `立即生成（${imageCostEstimate.ctaSuffix}）` : '立即生成')
+                  submitting
+                    ? '正在提交任务…'
+                    : isImageSubmitLocked
+                      ? '体验通道运行中（限1并发，换自有密钥可并行）'
+                      : (imageCostEstimate.ctaSuffix ? `立即生成（${imageCostEstimate.ctaSuffix}）` : '立即生成')
                 }}
               </span>
             </button>
@@ -1171,6 +1179,29 @@
               </div>
             </header>
 
+            <div v-if="runningImageJobs.length > 0" class="ka-parallel-strip">
+              <div class="ka-parallel-strip-left">
+                <span class="ka-parallel-badge">
+                  <Icon icon="lucide:loader-circle" class="spin" width="12.5" height="12.5" />
+                  <span>后台并行 ({{ runningImageJobs.length }})</span>
+                </span>
+                <button
+                  v-for="rj in runningImageJobs"
+                  :key="rj.id"
+                  type="button"
+                  class="ka-parallel-pill"
+                  :class="{ active: job?.id === rj.id }"
+                  :title="rj.prompt || rj.model"
+                  @click="focusRunningImageJob(rj)"
+                >
+                  <strong>{{ rj.model }}</strong>
+                  <span>{{ (rj.result?.images?.length || 0) }}/{{ rj.count || 1 }}张</span>
+                </button>
+              </div>
+              <small v-if="!isImageOnPreset" class="ka-parallel-hint">左侧可随时切换其他模型继续并行生成</small>
+              <small v-else class="ka-parallel-hint">体验通道限 1 并发，切换自有密钥可多模型并行</small>
+            </div>
+
             <div class="ka-stage-body">
               <template v-if="job">
                 <!-- Whole-batch failure (0 images & not running) -->
@@ -1197,7 +1228,7 @@
                       <pre>{{ visibleBatchFailures[0].error }}</pre>
                     </details>
                     <div class="ka-stage-err-actions">
-                      <button type="button" class="ka-btn sm primary" :disabled="isImageBusy" @click="createJob">
+                      <button type="button" class="ka-btn sm primary" :disabled="isImageSubmitLocked" @click="createJob">
                         <Icon icon="lucide:rotate-ccw" width="13" height="13" />
                         <span>重新生成</span>
                       </button>
@@ -1278,7 +1309,13 @@
                             <span>转视频</span>
                           </button>
                           <span class="ka-dock-sep" aria-hidden="true"></span>
-                          <a :href="downloadHref(slot.image.url)" download class="ka-dock-btn" title="下载原图">
+                          <a
+                            :href="downloadHref(slot.image.url)"
+                            download
+                            class="ka-dock-btn"
+                            title="下载原图"
+                            @click.prevent.stop="downloadMediaFile(slot.image.url, slot.image.output || `${deriveSmartJobTitle(job.prompt, job.name, 'image')}-${slot.image.index}.png`)"
+                          >
                             <Icon icon="lucide:download" width="13" height="13" />
                             <span>下载</span>
                           </a>
@@ -1332,7 +1369,7 @@
                         <button
                           type="button"
                           class="ka-btn sm primary"
-                          :disabled="isImageBusy"
+                          :disabled="isImageSubmitLocked || ['queued', 'running'].includes(String(job?.status || ''))"
                           @click="retryFailedBatchSlot(slot.failureKey!)"
                         >
                           <Icon icon="lucide:rotate-ccw" width="12.5" height="12.5" />
@@ -1415,7 +1452,13 @@
                           <span>转视频</span>
                         </button>
                         <span class="ka-dock-sep" aria-hidden="true"></span>
-                        <a :href="downloadHref(img.url)" :download="img.name" class="ka-dock-btn" title="下载原图">
+                        <a
+                          :href="downloadHref(img.url)"
+                          :download="img.name"
+                          class="ka-dock-btn"
+                          title="下载原图"
+                          @click.prevent.stop="downloadMediaFile(img.url, img.name)"
+                        >
                           <Icon icon="lucide:download" width="13" height="13" />
                           <span>下载</span>
                         </a>
@@ -1493,7 +1536,7 @@
                 :placeholder="isSeedanceEditOrExtend
                   ? (videoForm.task_mode === 'extend' ? '描述从原视频结尾自然顺延的动作、镜头走向与氛围；输入 @ 关联 @视频1… (Cmd/Ctrl + Enter 生成)' : '描述对原视频画面的改写编辑要求；输入 @ 关联 @视频1…')
                   : (isGrokSingleFirstFrame ? '描述运镜与动作（Grok 首帧模式可留空直接生成）…' : '描述主体动作与镜头运动；输入 @ 可直接关联 @图1 / @视频1 / @音频1… (Cmd/Ctrl + Enter 生成)')"
-                @submit="!isVideoBusy && canSubmitVideo && createVideoJob()"
+                @submit="!isVideoSubmitLocked && canSubmitVideo && createVideoJob()"
                 @request-upload-image="onVideoMentionRequestUploadImage"
                 @request-pick-gallery-image="onVideoMentionRequestPickImage"
                 @request-upload-video="onVideoMentionRequestUploadVideo"
@@ -2101,20 +2144,20 @@
             <button
               type="button"
               class="ka-btn primary ka-submit-cta"
-              :disabled="isVideoBusy || !canSubmitVideo"
+              :disabled="isVideoSubmitLocked || !canSubmitVideo"
               :title="videoCostEstimate.tooltip || undefined"
               @click="createVideoJob"
             >
-              <Icon v-if="isVideoBusy" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+              <Icon v-if="isVideoSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
               <span>
                 {{
-                  isVideoBusy
-                    ? (extractJobProgressPercent(videoJob) > 0
-                        ? `云端渲染 ${extractJobProgressPercent(videoJob)}% (${videoElapsed}s)`
-                        : `异步渲染中 (${videoElapsed}s)`)
-                    : (isSeedanceEditOrExtend && totalVideoRefVideos !== 1
-                        ? '请先选入 1 段原视频'
-                        : videoSubmitButtonText)
+                  videoSubmitting
+                    ? '正在提交视频任务…'
+                    : isVideoSubmitLocked
+                      ? '体验通道运行中（限1并发，换自有密钥可并行）'
+                      : (isSeedanceEditOrExtend && totalVideoRefVideos !== 1
+                          ? '请先选入 1 段原视频'
+                          : videoSubmitButtonText)
                 }}
               </span>
             </button>
@@ -2152,10 +2195,39 @@
                 >
                   续拍延长
                 </button>
-                <a v-if="videoDownloadUrl" :href="videoDownloadUrl" download class="ka-btn sm primary">下载 MP4</a>
+                <a
+                  v-if="videoDownloadUrl"
+                  :href="videoDownloadUrl"
+                  download
+                  class="ka-btn sm primary"
+                  @click.prevent.stop="downloadMediaFile(rawVideoStageUrl, videoJob?.result?.videos?.[0]?.output || `${deriveSmartJobTitle(videoJob?.prompt, videoJob?.name, 'video')}.mp4`)"
+                >下载 MP4</a>
                 <button v-if="videoJob" type="button" class="ka-btn sm" @click="resetVideoCreation">新建</button>
               </div>
             </header>
+
+            <div v-if="runningVideoJobs.length > 0" class="ka-parallel-strip">
+              <div class="ka-parallel-strip-left">
+                <span class="ka-parallel-badge">
+                  <Icon icon="lucide:loader-circle" class="spin" width="12.5" height="12.5" />
+                  <span>后台渲染 ({{ runningVideoJobs.length }})</span>
+                </span>
+                <button
+                  v-for="rv in runningVideoJobs"
+                  :key="rv.id"
+                  type="button"
+                  class="ka-parallel-pill"
+                  :class="{ active: videoJob?.id === rv.id }"
+                  :title="rv.prompt || rv.model"
+                  @click="focusRunningVideoJob(rv)"
+                >
+                  <strong>{{ rv.model }}</strong>
+                  <span>{{ extractJobProgressPercent(rv) > 0 ? `${extractJobProgressPercent(rv)}%` : '渲染中' }}</span>
+                </button>
+              </div>
+              <small v-if="!isVideoOnPreset" class="ka-parallel-hint">左侧可随时切换其他视频模型并行提交</small>
+              <small v-else class="ka-parallel-hint">体验通道限 1 并发，切换自有密钥可多任务并行</small>
+            </div>
 
             <div class="ka-stage-body" :style="{ display: 'flex', flexDirection: 'column', gap: '18px', justifyContent: boardVideoAssets.length ? 'flex-start' : 'center' }">
               <div class="ka-video-theater">
@@ -2201,7 +2273,7 @@
                   <strong class="ka-stage-err-title">{{ parseFriendlyJobError(videoJob.error).title }}</strong>
                   <p class="ka-stage-err-desc">{{ parseFriendlyJobError(videoJob.error).summary }}</p>
                   <div class="ka-stage-err-actions">
-                    <button type="button" class="ka-btn sm primary" :disabled="isVideoBusy" @click="createVideoJob">
+                    <button type="button" class="ka-btn sm primary" :disabled="isVideoSubmitLocked" @click="createVideoJob">
                       <Icon icon="lucide:rotate-ccw" width="13" height="13" />
                       <span>重新生成</span>
                     </button>
@@ -2252,7 +2324,13 @@
                         <span>参考</span>
                       </button>
                       <span class="ka-dock-sep" aria-hidden="true"></span>
-                      <a :href="downloadHref(vid.url)" :download="vid.name" class="ka-dock-btn" title="下载视频">
+                      <a
+                        :href="downloadHref(vid.url)"
+                        :download="vid.name"
+                        class="ka-dock-btn"
+                        title="下载视频"
+                        @click.prevent.stop="downloadMediaFile(vid.url, vid.name)"
+                      >
                         <Icon icon="lucide:download" width="13" height="13" />
                         <span>下载</span>
                       </a>
@@ -2719,7 +2797,14 @@
                 </div>
               </template>
               <div v-if="imageViewerSource === 'gallery'" style="display: flex; gap: 8px">
-                <a :href="viewerDownloadUrl" :download="selectedImage.name" class="ka-btn" :class="{ primary: !selectedImage.prompt && !selectedImage.references?.length }" style="flex: 1">
+                <a
+                  :href="viewerDownloadUrl"
+                  :download="selectedImage.name"
+                  class="ka-btn"
+                  :class="{ primary: !selectedImage.prompt && !selectedImage.references?.length }"
+                  style="flex: 1"
+                  @click.prevent.stop="downloadMediaFile(selectedImage.url, selectedImage.name)"
+                >
                   <Icon icon="lucide:download" width="14" height="14" />下载原文件
                 </a>
                 <button type="button" class="ka-btn danger" title="删除作品" @click="runGalleryAction('delete', selectedImage.id)">
@@ -3227,16 +3312,6 @@ const imageResolutionTabOptions: TabOption<ImageResolution>[] = IMAGE_RESOLUTION
   value: res,
   label: res === 'auto' ? '自动' : res,
 }))
-const imageCountTabOptions: TabOption<number>[] = [1, 2, 4, 8].map((n) => ({
-  value: n,
-  label: `${n} 张`,
-}))
-const concurrencyModeOptions: TabOption<string>[] = [
-  { value: 'auto', label: '自动并发' },
-  { value: '1', label: '1 串行' },
-  { value: '2', label: '2 并发' },
-  { value: 'all', label: '全并发' },
-]
 const outputFormatOptions = computed<SelectOption[]>(() => {
   const base: SelectOption[] = [
     { value: 'auto', label: '自动格式' },
@@ -3845,15 +3920,103 @@ const isGrokSingleFirstFrame = computed(() => (
   && videoForm.grok_ref_mode !== 'reference'
 ))
 
+const isImageOnPreset = computed<boolean>(() => {
+  const conn = resolveConnectionForPricing(form.connection_id, form.model)
+  return Boolean(conn?.is_preset || String(form.connection_id || '').startsWith('preset-'))
+})
+
+const isVideoOnPreset = computed<boolean>(() => {
+  const conn = resolveConnectionForPricing(videoForm.connection_id, videoForm.model)
+  return Boolean(conn?.is_preset || String(videoForm.connection_id || '').startsWith('preset-'))
+})
+
+const imageCountTabOptions = computed<TabOption<number>[]>(() => (
+  (isImageOnPreset.value ? [1, 2] : [1, 2, 4, 8, 16]).map((n) => ({
+    value: n,
+    label: `${n} 张`,
+  }))
+))
+
+const concurrencyModeOptions = computed<TabOption<string>[]>(() => (
+  isImageOnPreset.value
+    ? [{ value: '1', label: '1 串行 (体验通道限制)' }]
+    : [
+        { value: 'auto', label: '自动并发' },
+        { value: '1', label: '1 串行' },
+        { value: '2', label: '2 并发' },
+        { value: '4', label: '4 并发' },
+        { value: 'all', label: '全并发' },
+      ]
+))
+
+function isJobUsingPreset(j: Job | null | undefined): boolean {
+  if (!j) return false
+  const cid = String(j.connection_id || '')
+  if (cid.startsWith('preset-')) return true
+  if (cid) {
+    const conn = connections.value.find((c) => c.id === cid)
+    if (conn) return Boolean(conn.is_preset)
+  }
+  return false
+}
+
+const runningImageJobs = computed<Job[]>(() => {
+  const map = new Map<string, Job>()
+  if (job.value && job.value.id && ['queued', 'running'].includes(String(job.value.status || ''))) {
+    map.set(job.value.id, job.value)
+  }
+  for (const j of Object.values(agentJobsById)) {
+    if (j && j.id && j.media_type !== 'video' && ['queued', 'running'].includes(String(j.status || ''))) {
+      map.set(j.id, j)
+    }
+  }
+  return [...map.values()].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+})
+
+const runningVideoJobs = computed<Job[]>(() => {
+  const map = new Map<string, Job>()
+  if (videoJob.value && videoJob.value.id && ['queued', 'running'].includes(String(videoJob.value.status || ''))) {
+    map.set(videoJob.value.id, videoJob.value)
+  }
+  for (const j of Object.values(agentJobsById)) {
+    if (j && j.id && j.media_type === 'video' && ['queued', 'running'].includes(String(j.status || ''))) {
+      map.set(j.id, j)
+    }
+  }
+  return [...map.values()].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+})
+
+const anyPresetJobRunning = computed<boolean>(() => (
+  [...runningImageJobs.value, ...runningVideoJobs.value].some((j) => isJobUsingPreset(j))
+))
+
 const isImageJobRunning = computed(() => (
   Boolean(job.value && ['queued', 'running'].includes(String(job.value.status || '')))
 ))
 const isImageBusy = computed(() => submitting.value || isImageJobRunning.value)
+const isImageSubmitLocked = computed(() => (
+  submitting.value || (isImageOnPreset.value && anyPresetJobRunning.value)
+))
 
 const isVideoJobRunning = computed(() => (
   Boolean(videoJob.value && ['queued', 'running'].includes(String(videoJob.value.status || '')))
 ))
 const isVideoBusy = computed(() => videoSubmitting.value || isVideoJobRunning.value)
+const isVideoSubmitLocked = computed(() => (
+  videoSubmitting.value || (isVideoOnPreset.value && anyPresetJobRunning.value)
+))
+
+function focusRunningImageJob(target: Job) {
+  job.value = agentJobsById[target.id] || target
+  startedAt.value = Date.parse(job.value.started_at || job.value.created_at || '') || Date.now()
+  elapsed.value = Math.max(0, Math.round((Date.now() - startedAt.value) / 1000))
+}
+
+function focusRunningVideoJob(target: Job) {
+  videoJob.value = agentJobsById[target.id] || target
+  videoStartedAt.value = Date.parse(videoJob.value.started_at || videoJob.value.created_at || '') || Date.now()
+  videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
+}
 
 const canSubmitVideo = computed(() => {
   if (isSeedanceEditOrExtend.value) {
@@ -4217,11 +4380,139 @@ function downloadHref(url: string) {
   return url ? (studioRuntime?.downloadUrl(url) || url) : ''
 }
 
-const videoDownloadUrl = computed(() => {
-  const url = videoJob.value?.result?.videos?.[0]?.url || videoJob.value?.video_url || ''
-  return downloadHref(url)
-})
+const rawVideoStageUrl = computed(() => (
+  videoJob.value?.result?.videos?.[0]?.url || videoJob.value?.video_url || ''
+))
+const videoDownloadUrl = computed(() => downloadHref(rawVideoStageUrl.value))
 const viewerDownloadUrl = computed(() => downloadHref(selectedImage.value?.url || ''))
+
+function inferDownloadExtension(url: string, mimeType = ''): string {
+  const mime = String(mimeType || '').toLowerCase()
+  if (mime.includes('video/mp4')) return '.mp4'
+  if (mime.includes('video/webm')) return '.webm'
+  if (mime.includes('video/quicktime')) return '.mov'
+  if (mime.includes('image/jpeg')) return '.jpg'
+  if (mime.includes('image/webp')) return '.webp'
+  if (mime.includes('image/gif')) return '.gif'
+  if (mime.includes('image/svg')) return '.svg'
+  if (mime.includes('image/png')) return '.png'
+  const cleanPath = String(url || '').split('#')[0].split('?')[0]
+  const match = cleanPath.match(/\.(png|jpe?g|webp|gif|svg|mp4|webm|mov)$/i)
+  return match ? `.${match[1].toLowerCase()}` : '.png'
+}
+
+function normalizeDownloadFilename(suggestedName: string | undefined, url: string, mimeType = ''): string {
+  const baseRaw = String(suggestedName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const fallbackStem = (() => {
+    const seg = String(url || '').split('#')[0].split('?')[0].split('/').pop() || ''
+    const cleaned = seg.replace(/[^A-Za-z0-9._-\u4e00-\u9fa5]+/g, '-').replace(/^-+|-+$/g, '')
+    return cleaned || `klong-${Date.now()}`
+  })()
+  const candidate = baseRaw || fallbackStem
+  if (/\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|mp3|wav)$/i.test(candidate)) {
+    return candidate
+  }
+  return `${candidate}${inferDownloadExtension(url, mimeType)}`
+}
+
+function triggerAnchorDownload(href: string, fileName: string, revokeAfterMs = 0) {
+  const link = document.createElement('a')
+  link.href = href
+  link.download = fileName
+  link.rel = 'noopener noreferrer'
+  document.body.appendChild(link)
+  link.click()
+  if (revokeAfterMs > 0) {
+    setTimeout(() => {
+      link.remove()
+      URL.revokeObjectURL(href)
+    }, revokeAfterMs)
+  } else {
+    setTimeout(() => link.remove(), 1000)
+  }
+}
+
+function tryCanvasImageBlob(url: string): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    if (/\.(mp4|webm|mov)(\?|$)/i.test(url)) {
+      resolve(null)
+      return
+    }
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth || img.width
+        canvas.height = img.naturalHeight || img.height
+        const ctx = canvas.getContext('2d')
+        if (!ctx || !canvas.width || !canvas.height) {
+          resolve(null)
+          return
+        }
+        ctx.drawImage(img, 0, 0)
+        canvas.toBlob((blob) => resolve(blob || null), 'image/png')
+      } catch {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = url
+  })
+}
+
+async function downloadMediaFile(rawUrl: string, suggestedName?: string) {
+  const url = String(rawUrl || '').trim()
+  if (!url) return
+  const initialName = normalizeDownloadFilename(suggestedName, url)
+
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    triggerAnchorDownload(url, initialName)
+    return
+  }
+
+  let parsedOrigin = ''
+  try {
+    parsedOrigin = new URL(url, window.location.origin).origin
+  } catch {
+    parsedOrigin = ''
+  }
+
+  if (parsedOrigin && parsedOrigin === window.location.origin) {
+    triggerAnchorDownload(downloadHref(url), initialName)
+    return
+  }
+
+  if (runtimeMode.value === 'local' && /^https?:\/\//i.test(url)) {
+    const proxyHref = `/api/download-remote?url=${encodeURIComponent(url)}&name=${encodeURIComponent(initialName)}`
+    triggerAnchorDownload(proxyHref, initialName)
+    return
+  }
+
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const blob = await res.blob()
+    const finalName = normalizeDownloadFilename(suggestedName, url, blob.type)
+    const blobUrl = URL.createObjectURL(blob)
+    triggerAnchorDownload(blobUrl, finalName, 60_000)
+    return
+  } catch {
+    const canvasBlob = await tryCanvasImageBlob(url)
+    if (canvasBlob) {
+      const finalName = normalizeDownloadFilename(suggestedName, url, 'image/png')
+      const blobUrl = URL.createObjectURL(canvasBlob)
+      triggerAnchorDownload(blobUrl, finalName, 60_000)
+      return
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+    showToast('info', '该外部存储未开放跨域直下，已在新标签页打开原文件（不会离开当前工作台）')
+  }
+}
 
 function ratioShapeStyle(ratio: string) {
   const [wRaw, hRaw] = ratio.split(':').map(Number)
@@ -6492,14 +6783,17 @@ function setNetworkRetries(v: number) {
 watch(concurrencyMode, () => saveNetPrefs())
 
 function recommendedImageConcurrency(_modelId: string, count: number): number {
+  if (isImageOnPreset.value) return 1
   return Math.max(1, Math.min(Number(count) || 1, 8))
 }
 
 function resolveConcurrencyChoice(modelId: string, count: number, mode: string): number {
+  if (isImageOnPreset.value) return 1
   const c = Math.max(1, Number(count) || 1)
   if (mode === '1') return 1
   if (mode === '2') return Math.min(c, 2)
-  if (mode === 'all') return c
+  if (mode === '4') return Math.min(c, 4)
+  if (mode === 'all') return Math.min(c, 16)
   return recommendedImageConcurrency(modelId, c)
 }
 
@@ -6511,8 +6805,8 @@ function normalizeModel() {
   if (!isGptImage26Model(form.model) && ['gif', 'svg'].includes(form.output_format)) {
     form.output_format = 'auto'
   }
-  if (String(form.model || '').toLowerCase().startsWith('grok-imagine-image')) {
-    form.count = 1
+  if (isImageOnPreset.value && Number(form.count) > 2) {
+    form.count = 2
   }
   form.concurrency = recommendedImageConcurrency(form.model, Math.max(1, Number(form.count) || 1))
 }
@@ -6590,7 +6884,8 @@ async function createJob() {
       if (!proceed) return
     }
     submitting.value = true
-    const count = Math.max(1, Number(form.count) || 1)
+    const rawCount = Math.max(1, Number(form.count) || 1)
+    const count = isImageOnPreset.value ? Math.min(2, rawCount) : rawCount
     const qualities = modelQualityOptions(form.model)
     if (isNanoBananaModel(form.model)) form.size = normalizeNanoBananaSize(form.size)
     else if (!isExactImageModel(form.model)) form.size = constrainImageSizeValue(form.size)
@@ -6632,8 +6927,9 @@ async function createJob() {
           : {}),
       }),
     })
+    agentJobsById[created.id] = created
     job.value = created
-    startedAt.value = Date.now()
+    startedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
     elapsed.value = 0
     mobileStudioPane.value = 'stage'
     upsertJobHistory(created)
@@ -6905,8 +7201,9 @@ async function createVideoJob() {
           ...(lastFrameData ? { last_frame: lastFrameData } : {}),
         }),
       })
+      agentJobsById[created.id] = created
       videoJob.value = created
-      videoStartedAt.value = Date.now()
+      videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
       videoElapsed.value = 0
       mobileStudioPane.value = 'stage'
       upsertJobHistory(created)
@@ -7421,18 +7718,20 @@ async function pollJob(jobId: string, pollErrors = 0) {
     upsertJobHistory(updated)
     if (job.value?.id === jobId) {
       job.value = updated
+      const jobStartMs = Date.parse(updated.started_at || updated.created_at || '') || startedAt.value
       if (['queued', 'running'].includes(updated.status)) {
-        elapsed.value = Math.max(0, Math.round((Date.now() - startedAt.value) / 1000))
+        elapsed.value = Math.max(0, Math.round((Date.now() - jobStartMs) / 1000))
       } else {
-        elapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - startedAt.value) / 1000))
+        elapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - jobStartMs) / 1000))
       }
     }
     if (videoJob.value?.id === jobId) {
       videoJob.value = updated
+      const vidStartMs = Date.parse(updated.started_at || updated.created_at || '') || videoStartedAt.value
       if (['queued', 'running'].includes(updated.status)) {
-        videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
+        videoElapsed.value = Math.max(0, Math.round((Date.now() - vidStartMs) / 1000))
       } else {
-        videoElapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - videoStartedAt.value) / 1000))
+        videoElapsed.value = Math.round(Number(updated.result?.duration_seconds) || Math.max(0, (Date.now() - vidStartMs) / 1000))
       }
     }
     if (['queued', 'running'].includes(updated.status)) {
@@ -7473,7 +7772,7 @@ function dismissAllCurrentJobErrors() {
 
 async function retryFailedBatchSlot(failureKey: string) {
   const currentJob = job.value
-  if (!currentJob || isImageBusy.value) return
+  if (!currentJob || isImageSubmitLocked.value || ['queued', 'running'].includes(String(currentJob.status || ''))) return
   dismissedFailureKeys.add(failureKey)
   persistDismissedFailures()
   try {

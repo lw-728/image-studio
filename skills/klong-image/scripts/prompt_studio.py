@@ -3596,6 +3596,48 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError) as exc:
             self.send_error(HTTPStatus.NOT_FOUND, str(exc)[:200])
 
+    def remote_download_response(self, remote_url: str, suggested_name: str) -> None:
+        try:
+            validate_public_https_url(remote_url)
+            req = Request(
+                remote_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+                    "Accept": "*/*",
+                },
+            )
+            opener = build_opener(PublicHttpsRedirectHandler())
+            with opener.open(req, timeout=120) as upstream:
+                validate_public_https_url(upstream.geturl())
+                content_type = upstream.headers.get_content_type() or "application/octet-stream"
+                raw_len = upstream.headers.get("Content-Length", "")
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", suggested_name).strip("-") or "klong-media"
+                if "." not in safe_name:
+                    ext = ".mp4" if "video" in content_type else (".webp" if "webp" in content_type else (".jpg" if "jpeg" in content_type else ".png"))
+                    safe_name += ext
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                if raw_len.isdigit():
+                    self.send_header("Content-Length", raw_len)
+                self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                streamed = 0
+                max_bytes = 320 * 1024 * 1024
+                while True:
+                    chunk = upstream.read(512 * 1024)
+                    if not chunk:
+                        break
+                    streamed += len(chunk)
+                    if streamed > max_bytes:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (OSError, ValueError, HTTPError, URLError, socket.gaierror) as exc:
+            self.send_error(HTTPStatus.BAD_GATEWAY, str(exc)[:200])
+
     def gallery_archive_response(self, payload: dict[str, Any]) -> None:
         archive_path: Path | None = None
         try:
@@ -3675,6 +3717,13 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError) as exc:
                 self.json_response({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
+        if parsed_path.path == "/api/download-remote":
+            query = parse_qs(parsed_path.query)
+            remote_u = clean(query.get("url", [""])[0])
+            fname = clean(query.get("name", ["klong-media"])[0])
+            if not remote_u:
+                self.send_error(HTTPStatus.BAD_REQUEST, "missing url"); return
+            self.remote_download_response(remote_u, fname); return
         if parsed_path.path == "/api/preview":
             item_id = clean(parse_qs(parsed_path.query).get("id", [""])[0])
             if not item_id:

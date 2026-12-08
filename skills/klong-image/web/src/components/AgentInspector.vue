@@ -531,6 +531,7 @@
                     download
                     class="ka-btn sm primary"
                     style="margin-left: auto"
+                    @click.prevent.stop="emit('download-media', { url: liveJob.result.images[0].url, name: liveJob.result.images[0].output || `agent-image-${liveJob.id}.png` })"
                   >
                     <Icon icon="lucide:download" width="12" height="12" />下载
                   </a>
@@ -541,6 +542,7 @@
                     download
                     class="ka-btn sm primary"
                     style="width: 100%"
+                    @click.prevent.stop="emit('download-media', { url: liveJob.result.videos[0].url, name: liveJob.result.videos[0].output || `agent-video-${liveJob.id}.mp4` })"
                   >
                     <Icon icon="lucide:download" width="12" height="12" />下载 MP4 视频
                   </a>
@@ -607,6 +609,7 @@ const emit = defineEmits<{
   (e: 'preview-image', img: any): void
   (e: 'edit-image', job: Record<string, any>): void
   (e: 'to-video', job: Record<string, any>): void
+  (e: 'download-media', payload: { url: string; name?: string }): void
 }>()
 
 const imageRatioSelectOptions: SelectOption[] = IMAGE_RATIOS.slice(1).map((r) => ({ value: r, label: r }))

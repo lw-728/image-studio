@@ -453,7 +453,11 @@ export function estimateImageJobCost(opts: {
   catalog?: SitePricingCatalog | null
 }): CostEstimateResult {
   if (opts.connection?.is_preset) {
-    return { kind: 'preset', ctaSuffix: '福利免扣额度', tooltip: '当前使用官方福利预设通道，不扣减你的个人密钥余额' }
+    return {
+      kind: 'preset',
+      ctaSuffix: '体验通道 限1并发',
+      tooltip: '当前使用公共免费体验通道（限制单任务 1 并发）；填入个人密钥即可解锁 16 并发与多模型并行生成',
+    }
   }
   const modelKey = String(opts.model || '').trim().toLowerCase()
   const entry = opts.catalog?.models.get(modelKey)
@@ -543,7 +547,11 @@ export function estimateVideoJobCost(opts: {
   catalog?: SitePricingCatalog | null
 }): CostEstimateResult {
   if (opts.connection?.is_preset) {
-    return { kind: 'preset', ctaSuffix: '福利免扣额度', tooltip: '当前使用官方福利预设通道，不扣减你的个人密钥余额' }
+    return {
+      kind: 'preset',
+      ctaSuffix: '体验通道 限1并发',
+      tooltip: '当前使用公共免费体验通道（限制单任务 1 并发）；填入个人密钥即可解锁 16 并发与多模型并行生成',
+    }
   }
   const modelKey = String(opts.model || '').trim().toLowerCase()
   const entry = opts.catalog?.models.get(modelKey)

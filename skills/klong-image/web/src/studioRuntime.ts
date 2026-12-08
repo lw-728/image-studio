@@ -962,7 +962,7 @@ class BrowserRuntime implements StudioRuntime {
               proxy_base: String(p.proxy_base).trim().replace(/\/+$/, ''),
               display_url: String(p.display_url || `${DEFAULT_BASE_URL} (服务端安全托管)`).trim(),
               allowed_models: Array.isArray(p.allowed_models) ? p.allowed_models.map((m: any) => String(m || '').trim()).filter(Boolean) : [],
-              max_concurrency: Math.max(1, Math.min(8, Number(p.max_concurrency) || 2)),
+              max_concurrency: Math.max(1, Math.min(8, Number(p.max_concurrency) || 1)),
             }))
         }
       }
@@ -1973,6 +1973,18 @@ class BrowserRuntime implements StudioRuntime {
     return { id: jobId, deleted: true, images_preserved: true }
   }
 
+  private async assertPresetConcurrencyAllowed() {
+    if (!this.activeJobs.size) return
+    for (const activeId of this.activeJobs) {
+      const running = await this.db.get('jobs', activeId) as Record<string, any> | undefined
+      if (!running || !['queued', 'running'].includes(String(running.status || ''))) continue
+      const connId = String(running.connection_id || '')
+      if (connId.startsWith('preset-') || running.is_preset) {
+        throw new Error('免费体验通道同时仅限运行 1 个任务（单并发），请等待当前任务完成，或在右上角填入个人密钥解锁高并发与多模型并行')
+      }
+    }
+  }
+
   private async createJob(payload: Record<string, any>): Promise<Record<string, any>> {
     const requestedKind = String(payload.media_type || '').toLowerCase()
     const model = String(payload.model || (requestedKind === 'video' ? 'seedance2.5' : DEFAULT_MODEL)).trim()
@@ -1982,13 +1994,16 @@ class BrowserRuntime implements StudioRuntime {
     const prompt = String(payload.prompt || '').trim()
     if (!prompt || prompt.length > 100_000) throw new Error('提示词不能为空且不能超过 100,000 个字符')
     const { connection } = await this.resolveConnection(payload.connection_id, model)
+    if (connection.is_preset) {
+      await this.assertPresetConcurrencyAllowed()
+    }
     const rawCount = Number(payload.count || 1)
     const rawConcurrency = Number(payload.concurrency || 1)
     if (!Number.isInteger(rawCount) || rawCount < 1 || rawCount > 100 || !Number.isInteger(rawConcurrency) || rawConcurrency < 1 || rawConcurrency > rawCount) {
       throw new Error('生成数量必须为 1-100，并发数必须在 1 和生成数量之间')
     }
-    const count = connection.is_preset ? Math.min(rawCount, 4) : rawCount
-    const concurrency = connection.is_preset ? Math.min(rawConcurrency, count, connection.max_concurrency || 2) : Math.min(rawConcurrency, count)
+    const count = connection.is_preset ? Math.min(rawCount, 2) : rawCount
+    const concurrency = connection.is_preset ? 1 : Math.min(rawConcurrency, count)
     const m2a = payload.protocol === 'm2a' || Boolean(connection.m2a_protocol)
     const modelProtocol = m2a ? 'm2a' : imageModelProtocol(model)
     if (!modelProtocol) throw new Error(`${model} 不是可识别的图片模型`)
@@ -2101,6 +2116,7 @@ class BrowserRuntime implements StudioRuntime {
       model,
       connection_id: connection.id,
       connection_name: connection.name,
+      is_preset: Boolean(connection.is_preset),
       protocol: modelProtocol,
       mode: batch.mode,
       size: normalizedPayload.size,
@@ -2596,6 +2612,9 @@ class BrowserRuntime implements StudioRuntime {
       const resolved = await this.resolveConnection(payload.connection_id, model)
       connection = resolved.connection
       apiKey = resolved.apiKey
+      if (connection.is_preset) {
+        await this.assertPresetConcurrencyAllowed()
+      }
     } catch (err) {
       releaseEphemeralMediaRefs(internalBlobRefs)
       throw err
@@ -2615,6 +2634,7 @@ class BrowserRuntime implements StudioRuntime {
       model,
       connection_id: connection.id,
       connection_name: connection.name,
+      is_preset: Boolean(connection.is_preset),
       protocol: 'openai-video',
       mode: built.effectiveMode,
       task_mode: model.toLowerCase().startsWith('seedance') ? taskMode : 'generate',
