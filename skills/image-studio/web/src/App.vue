@@ -15,7 +15,7 @@
 
         <button type="button" class="ka-brand-home" @click="switchView('agent')">
           <span class="ka-dino-badge">
-            <img src="/logo.png" alt="image-studio" />
+            <img src="/logo-mark.png" alt="aikunAI" />
           </span>
           <span class="ka-brand-title">aikunAI生图工作台</span>
           <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
