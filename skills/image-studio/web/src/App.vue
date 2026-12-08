@@ -587,8 +587,8 @@
                       :model-value="resolveScopedModelValue(agentConnectionId, agentModel, agentModelSelectOptions)"
                       :options="agentModelSelectOptions"
                       variant="pill"
-                      :unconfigured="!hasAnyReadyKey"
-                      :placeholder="!hasAnyReadyKey ? '配置密钥' : '选择对话模型'"
+                      :unconfigured="!hasAnyReadyKey && !agentModelSelectOptions.length"
+                      :placeholder="!hasAnyReadyKey && !agentModelSelectOptions.length ? '配置密钥' : '选择对话模型'"
                       search-placeholder="搜索对话模型或分组…"
                       empty-text="当前密钥下暂无对话模型"
                       show-empty-action
@@ -914,8 +914,8 @@
                 :model-value="resolveScopedModelValue(form.connection_id, form.model, imageModelSelectOptions)"
                 :options="imageModelSelectOptions"
                 variant="field"
-                :unconfigured="!hasAnyReadyKey"
-                :placeholder="!hasAnyReadyKey ? '请先配置密钥' : '选择图像模型'"
+                :unconfigured="!hasAnyReadyKey && !imageModelSelectOptions.length"
+                :placeholder="!hasAnyReadyKey && !imageModelSelectOptions.length ? '请先配置密钥' : '选择图像模型'"
                 search-placeholder="搜索图像模型或分组…"
                 empty-text="当前密钥下暂无图像模型"
                 show-empty-action
@@ -1503,8 +1503,8 @@
                 :model-value="resolveScopedModelValue(videoForm.connection_id, videoForm.model, videoModelSelectOptions)"
                 :options="videoModelSelectOptions"
                 variant="field"
-                :unconfigured="!hasAnyReadyKey"
-                :placeholder="!hasAnyReadyKey ? '请先配置密钥' : '选择视频模型'"
+                :unconfigured="!hasAnyReadyKey && !videoModelSelectOptions.length"
+                :placeholder="!hasAnyReadyKey && !videoModelSelectOptions.length ? '请先配置密钥' : '选择视频模型'"
                 search-placeholder="搜索视频模型或分组…"
                 empty-text="当前密钥下暂无视频模型"
                 show-empty-action
@@ -4629,13 +4629,25 @@ const imageModelSelectOptions = computed(() => buildGroupedModelOptions('image')
 const videoModelSelectOptions = computed(() => buildGroupedModelOptions('video'))
 const agentModelSelectOptions = computed(() => buildGroupedModelOptions('chat'))
 
+// 未配置密钥时，默认选中平台预置的第一个模型，让用户一进来就能看到具体模型
+watch(agentModelSelectOptions, (options) => {
+  if (readyConnections.value.length || agentModel.value || !options.length) return
+  agentModel.value = String(options[0].label || '')
+}, { immediate: true })
+
+watch(imageModelSelectOptions, (options) => {
+  if (readyConnections.value.length || form.model || !options.length) return
+  form.model = String(options[0].label || '')
+  normalizeModel()
+}, { immediate: true })
+
 const agentEngineSelectOptions = computed<SelectOption[]>(() => (
   agentRuntimes.value.map((rt) => ({
     value: rt.id,
     label: rt.id === 'agy' ? 'Antigravity' : rt.name,
     badge: rt.badge || (rt.id === 'api' ? '内置联网' : (rt.available ? '已就绪' : '待连接')),
     sublabel: rt.id === 'api'
-      ? '联网搜索 / 读网页 / 词库 / 生图视频'
+      ? '联网搜索 / 读网页 / 创作工具'
       : (rt.available
         ? '本机已就绪 / 支持切换模型与思考档位'
         : '点击复制 AI 自动配置文案或一键安装'),
