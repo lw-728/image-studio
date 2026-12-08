@@ -362,19 +362,20 @@ defineExpose({
 
 <template>
   <div ref="rootEl" class="ka-mention-wrap">
-    <textarea
-      ref="textareaEl"
-      :value="modelValue"
-      class="ka-textarea"
-      :placeholder="placeholder"
-      @input="onInput"
-      @keydown="onKeydown"
-      @keyup="onClickOrKeyup"
-      @click="onClickOrKeyup"
-    ></textarea>
+    <div style="position: relative; display: flex; flex-direction: column">
+      <textarea
+        ref="textareaEl"
+        :value="modelValue"
+        class="ka-textarea"
+        :placeholder="placeholder"
+        @input="onInput"
+        @keydown="onKeydown"
+        @keyup="onClickOrKeyup"
+        @click="onClickOrKeyup"
+      ></textarea>
 
-    <!-- Floating @ Mention Autocomplete Popover -->
-    <div v-if="menuOpen && totalRows > 0" class="ka-mention-popover" role="listbox" aria-label="引用参考素材">
+      <!-- Floating @ Mention Autocomplete Popover -->
+      <div v-if="menuOpen && totalRows > 0" class="ka-mention-popover" role="listbox" aria-label="引用参考素材">
       <div class="ka-mention-head">
         <span>选择或上传要引用的参考素材</span>
         <small>↑↓ 切换 / Enter 插入</small>
@@ -436,6 +437,7 @@ defineExpose({
           </span>
         </button>
       </div>
+    </div>
     </div>
 
     <!-- Live Prompt-to-Asset Verification Strip (Prevents Wrong Order / Missing Ref!) -->
