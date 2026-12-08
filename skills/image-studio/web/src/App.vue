@@ -5035,7 +5035,7 @@ async function installAndConnectCliEngine() {
   }
 }
 
-const IMAGE_MODEL_STORAGE_KEY = 'image-studio:preferred-image-model'
+const IMAGE_MODEL_STORAGE_KEY = 'image-studio:preferred-image-model:v2'
 
 function onPickScopedImageModel(raw: string | number) {
   const { connectionId, model } = decodeScopedModel(raw)
