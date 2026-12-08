@@ -32,6 +32,8 @@
 | `STUDIO_LOCK_BASE_URL` | `true` / `false` | 锁定接口地址，客户不能在设置里修改 |
 | `STUDIO_BASE_URL` | URL | 锁定后强制使用的网关地址，默认 `https://api.aikun.chat` |
 | `STUDIO_PRESET_MODELS` | 逗号分隔 | 客户未配置密钥时，下拉框里预置展示的平台模型清单 |
+| `STUDIO_IMAGE_TIMEOUT_SECONDS` | `30`–`1800`，默认 `180` | 生图单张最长等待秒数，超时自动中断 |
+| `STUDIO_DEFAULT_IMAGE_MODEL` | 模型 ID | 平台默认生图模型，用户未手动选择时无条件生效 |
 
 在 `docker-compose.yml` 同目录放一个 `.env`：
 
@@ -43,9 +45,19 @@ STUDIO_HIDE_LOCAL_CLI=true
 STUDIO_LOCK_BASE_URL=true
 STUDIO_BASE_URL=https://api.aikun.chat
 STUDIO_PRESET_MODELS=gpt-image-2,gpt-image-2.5,gpt-image-2.6,gpt-6,gpt-6-sol
+STUDIO_IMAGE_TIMEOUT_SECONDS=180
+STUDIO_DEFAULT_IMAGE_MODEL=gpt-image-2.6-sunburst
 ```
 
 改完 `docker compose up -d` 生效。
+
+## 画作舞台与作品归档
+
+生成的作品先进「画作舞台（待归档）」，手动归档后进入「作品归档」。两者是同一份数据的两种视图，靠 `archived_at` 区分；删除是真删，两边同步消失。历史作品首次读取时会被视为已归档。
+
+## 更多
+
+架构细节、改动记录与已知坑见 [AGENTS.md](./AGENTS.md)。
 
 ## 部署
 
