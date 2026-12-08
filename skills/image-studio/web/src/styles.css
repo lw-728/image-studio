@@ -821,16 +821,16 @@ a {
 }
 
 .ka-dino-badge {
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 .ka-dino-badge img {
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
   display: block;
 }
@@ -1252,8 +1252,8 @@ a {
 }
 
 .ka-hero-avatar {
-  width: 52px;
-  height: 52px;
+  width: 76px;
+  height: 76px;
   object-fit: contain;
   display: block;
   margin-bottom: 2px;
@@ -4349,8 +4349,8 @@ a {
 
   .ka-dino-badge,
   .ka-dino-badge img {
-    width: 26px;
-    height: 26px;
+    width: 32px;
+    height: 32px;
   }
 
   .ka-mobile-inspector-btn {
