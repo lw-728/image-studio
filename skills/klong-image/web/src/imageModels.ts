@@ -32,6 +32,18 @@ export type CatalogModelEntry = {
   tags: string[]
   description: string
   video_spec?: VideoModelSpec
+  quota_type?: number
+  model_price?: number
+  model_ratio?: number
+  completion_ratio?: number
+  billing_mode?: string
+  billing_expr?: string
+  billing_plugin_variants?: Array<{
+    plugin_key?: string
+    plugin_name?: string
+    billing_mode?: string
+    billing_expr?: string
+  }>
 }
 
 const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,119}$/
@@ -163,6 +175,75 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     max_reference_audios: 3,
     max_total_references: 12,
     billing: 'per_second',
+  },
+  'seedance2.0-fixed': {
+    label: 'Seedance 2.0 Fixed',
+    resolutions: ['480p', '720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 15,
+    default_seconds: 5,
+    modes: ['generate', 'edit', 'extend'],
+    supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: true,
+    max_reference_videos: 3,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
+    supports_last_frame: true,
+    billing: 'per_request',
+  },
+  'seedance2.0-fast-fixed': {
+    label: 'Seedance 2.0 Fast Fixed',
+    resolutions: ['480p', '720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 15,
+    default_seconds: 5,
+    modes: ['generate', 'edit', 'extend'],
+    supports_reference_images: true,
+    max_reference_images: 9,
+    supports_reference_videos: true,
+    max_reference_videos: 3,
+    supports_reference_audios: true,
+    max_reference_audios: 3,
+    max_total_references: 12,
+    billing: 'per_request',
+  },
+  'happywan': {
+    label: 'HappyWan',
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 2,
+    max_seconds: 30,
+    default_seconds: 5,
+    modes: ['generate'],
+    supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
+    billing: 'per_second',
+  },
+  'happywan-fixed': {
+    label: 'HappyWan Fixed',
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 2,
+    max_seconds: 30,
+    default_seconds: 5,
+    modes: ['generate'],
+    supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
+    billing: 'per_request',
   },
   'grok-imagine-video-1.5': {
     label: 'Grok Imagine Video 1.5',
@@ -368,16 +449,36 @@ export function inferDetectedGroups(rawModels: string[]): string[] {
 
   const seen = new Set<string>()
   const validModels: string[] = []
+  let knownCatalogCount = 0
   for (const raw of rawModels) {
     const model = String(raw || '').trim()
     if (!model || seen.has(model)) continue
     seen.add(model)
     validModels.push(model)
     const hit = dynamicCatalog.get(model.toLocaleLowerCase())
+    if (hit) knownCatalogCount += 1
     const groups = hit?.groups?.length ? hit.groups : fallbackModelGroups(model)
     for (const g of groups) {
       groupVotes.set(g, (groupVotes.get(g) || 0) + 1)
     }
+  }
+
+  // Prefer exact single-group Jaccard matches so superset groups (like gpt-image) don't match smaller subset groups
+  const exactMatches: Array<{ jaccard: number; hits: number; name: string }> = []
+  if (knownCatalogCount > 0 && groupTotals.size > 0) {
+    for (const [name, hits] of groupVotes.entries()) {
+      const gTotal = groupTotals.get(name) || 0
+      if (!gTotal) continue
+      const union = gTotal + knownCatalogCount - hits
+      const jaccard = union > 0 ? hits / union : 0
+      if (jaccard >= 0.88) {
+        exactMatches.push({ jaccard, hits, name })
+      }
+    }
+  }
+  if (exactMatches.length) {
+    exactMatches.sort((a, b) => (b.jaccard - a.jaccard) || (b.hits - a.hits) || a.name.localeCompare(b.name, 'zh-CN'))
+    return exactMatches.slice(0, 4).map((s) => s.name)
   }
 
   const scored: Array<{ coverage: number; hits: number; name: string }> = []

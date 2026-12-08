@@ -124,6 +124,75 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "max_total_references": 12,
         "billing": "per_second",
     },
+    "seedance2.0-fixed": {
+        "label": "Seedance 2.0 Fixed",
+        "resolutions": ["480p", "720p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 15,
+        "default_seconds": 5,
+        "modes": ["generate", "edit", "extend"],
+        "supports_reference_images": True,
+        "max_reference_images": 9,
+        "supports_reference_videos": True,
+        "max_reference_videos": 3,
+        "supports_reference_audios": True,
+        "max_reference_audios": 3,
+        "max_total_references": 12,
+        "supports_last_frame": True,
+        "billing": "per_request",
+    },
+    "seedance2.0-fast-fixed": {
+        "label": "Seedance 2.0 Fast Fixed",
+        "resolutions": ["480p", "720p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 15,
+        "default_seconds": 5,
+        "modes": ["generate", "edit", "extend"],
+        "supports_reference_images": True,
+        "max_reference_images": 9,
+        "supports_reference_videos": True,
+        "max_reference_videos": 3,
+        "supports_reference_audios": True,
+        "max_reference_audios": 3,
+        "max_total_references": 12,
+        "billing": "per_request",
+    },
+    "happywan": {
+        "label": "HappyWan",
+        "resolutions": ["480p", "720p", "1080p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 2,
+        "max_seconds": 30,
+        "default_seconds": 5,
+        "modes": ["generate"],
+        "supports_reference_images": True,
+        "max_reference_images": 10,
+        "supports_reference_videos": True,
+        "max_reference_videos": 5,
+        "supports_reference_audios": True,
+        "max_reference_audios": 5,
+        "max_total_references": 20,
+        "billing": "per_second",
+    },
+    "happywan-fixed": {
+        "label": "HappyWan Fixed",
+        "resolutions": ["480p", "720p", "1080p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 2,
+        "max_seconds": 30,
+        "default_seconds": 5,
+        "modes": ["generate"],
+        "supports_reference_images": True,
+        "max_reference_images": 10,
+        "supports_reference_videos": True,
+        "max_reference_videos": 5,
+        "supports_reference_audios": True,
+        "max_reference_audios": 5,
+        "max_total_references": 20,
+        "billing": "per_request",
+    },
     "grok-imagine-video-1.5": {
         "label": "Grok Imagine Video 1.5",
         "resolutions": ["480p", "720p", "1080p"],
@@ -333,6 +402,18 @@ def _classify_pricing_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
         else:
             protocol = "openai"
 
+    raw_variants = raw.get("billing_plugin_variants")
+    variants: list[dict[str, Any]] = []
+    if isinstance(raw_variants, list):
+        for v in raw_variants[:4]:
+            if isinstance(v, dict) and _clean(v.get("billing_expr")):
+                variants.append({
+                    "plugin_key": _clean(v.get("plugin_key")),
+                    "plugin_name": _clean(v.get("plugin_name")),
+                    "billing_mode": _clean(v.get("billing_mode")),
+                    "billing_expr": _clean(v.get("billing_expr")),
+                })
+
     entry: dict[str, Any] = {
         "id": model_id,
         "kind": kind,
@@ -341,10 +422,15 @@ def _classify_pricing_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
         "endpoints": endpoints,
         "tags": tags,
         "description": description[:240],
-        "quota_type": raw.get("quota_type", 0),
-        "model_price": raw.get("model_price", 0),
-        "model_ratio": raw.get("model_ratio", 0),
+        "quota_type": int(raw.get("quota_type") or 0),
+        "model_price": float(raw.get("model_price") or 0),
+        "model_ratio": float(raw.get("model_ratio") or 0),
+        "completion_ratio": float(raw.get("completion_ratio") or 0),
+        "billing_mode": _clean(raw.get("billing_mode")),
+        "billing_expr": _clean(raw.get("billing_expr")),
     }
+    if variants:
+        entry["billing_plugin_variants"] = variants
     if kind == "video":
         entry["video_spec"] = video_model_spec(model_id)
     return entry
@@ -357,6 +443,13 @@ def _normalize_pricing_response(base_url: str, payload: dict[str, Any]) -> dict[
         name = _clean(key)
         if name and name.lower() != "auto":
             groups[name] = _clean(desc)[:240]
+
+    raw_ratios = payload.get("group_ratio") if isinstance(payload.get("group_ratio"), dict) else {}
+    group_ratios: dict[str, float] = {}
+    for key, val in raw_ratios.items():
+        name = _clean(key)
+        if name and isinstance(val, (int, float)):
+            group_ratios[name] = float(val)
 
     raw_data = payload.get("data") if isinstance(payload.get("data"), list) else []
     models: dict[str, dict[str, Any]] = {}
@@ -373,6 +466,7 @@ def _normalize_pricing_response(base_url: str, payload: dict[str, Any]) -> dict[
         "base_url": base_url,
         "fetched_at": time.time(),
         "groups": groups,
+        "group_ratios": group_ratios,
         "models": models,
     }
 
@@ -383,7 +477,7 @@ def load_cached_catalog(base_url: str = DEFAULT_BASE_URL) -> dict[str, Any] | No
         raw = json.loads(PRICING_CACHE_PATH.read_text(encoding="utf-8"))
         if isinstance(raw, dict) and isinstance(raw.get("sites"), dict):
             site = raw["sites"].get(canonical)
-            if isinstance(site, dict) and isinstance(site.get("models"), dict):
+            if isinstance(site, dict) and isinstance(site.get("models"), dict) and "group_ratios" in site:
                 for mid, minfo in site["models"].items():
                     if not isinstance(minfo, dict):
                         continue
@@ -505,6 +599,16 @@ def _builtin_fallback_catalog(base_url: str) -> dict[str, Any]:
             "codex-pro-max": "Codex / OpenAI 高稳对话分组",
             "cc max": "Claude 对话分组",
         },
+        "group_ratios": {
+            "gpt-image": 0.01,
+            "gpt-image ad": 0.15,
+            "gpt-image codex": 0.08,
+            "gpt-image 官转": 5.0,
+            "画图分组": 1.0,
+            "视频分组": 1.0,
+            "香蕉2大甩卖": 0.035,
+            "香蕉分组": 0.05,
+        },
         "models": models,
     }
 
@@ -565,6 +669,7 @@ def classify_models_for_connection(raw_model_ids: list[str], base_url: str = DEF
             group_totals[g] = group_totals.get(g, 0) + 1
 
     seen: set[str] = set()
+    known_catalog_count = 0
     for raw in raw_model_ids:
         model = _clean(raw)
         if not model or model in seen:
@@ -573,6 +678,7 @@ def classify_models_for_connection(raw_model_ids: list[str], base_url: str = DEF
         all_models.append(model)
         info = catalog_models.get(model) or lower_lookup.get(model.lower())
         if info:
+            known_catalog_count += 1
             kind = info.get("kind")
             for g in info.get("groups") or []:
                 group_votes[g] = group_votes.get(g, 0) + 1
@@ -586,18 +692,33 @@ def classify_models_for_connection(raw_model_ids: list[str], base_url: str = DEF
         elif kind == "chat":
             chat_models.append(model)
 
-    # Infer the most likely group(s) for this API key by coverage & vote count
-    scored_groups: list[tuple[float, int, str]] = []
-    for group_name, hits in group_votes.items():
-        total_in_group = max(1, group_totals.get(group_name, 1))
-        coverage = hits / total_in_group
-        if coverage >= 0.45 or (hits >= 2 and hits >= len(all_models) * 0.5):
-            scored_groups.append((coverage, hits, group_name))
-    scored_groups.sort(reverse=True)
-    detected_groups = [name for _, _, name in scored_groups[:4]]
-    if not detected_groups and group_votes:
-        best = max(group_votes.items(), key=lambda kv: kv[1])[0]
-        detected_groups = [best]
+    exact_matches: list[tuple[float, int, str]] = []
+    if known_catalog_count > 0 and group_totals:
+        for group_name, hits in group_votes.items():
+            g_total = group_totals.get(group_name, 0)
+            if not g_total:
+                continue
+            union = g_total + known_catalog_count - hits
+            jaccard = (hits / union) if union > 0 else 0.0
+            if jaccard >= 0.88:
+                exact_matches.append((jaccard, hits, group_name))
+
+    if exact_matches:
+        exact_matches.sort(reverse=True)
+        detected_groups = [name for _, _, name in exact_matches[:4]]
+    else:
+        # Infer the most likely group(s) for this API key by coverage & vote count
+        scored_groups: list[tuple[float, int, str]] = []
+        for group_name, hits in group_votes.items():
+            total_in_group = max(1, group_totals.get(group_name, 1))
+            coverage = hits / total_in_group
+            if coverage >= 0.45 or (hits >= 2 and hits >= len(all_models) * 0.5):
+                scored_groups.append((coverage, hits, group_name))
+        scored_groups.sort(reverse=True)
+        detected_groups = [name for _, _, name in scored_groups[:4]]
+        if not detected_groups and group_votes:
+            best = max(group_votes.items(), key=lambda kv: kv[1])[0]
+            detected_groups = [best]
 
     return {
         "all_models": all_models[:500],

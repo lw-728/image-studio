@@ -644,7 +644,13 @@ class BrowserRuntime implements StudioRuntime {
   readonly mode = 'browser' as const
   private db!: IDBPDatabase
   private promptLibrary?: PromptLibrary
-  private catalogCache?: { base_url: string; fetched_at: number; groups: Record<string, string>; models: CatalogModelEntry[] }
+  private readonly catalogCacheBySite = new Map<string, {
+    base_url: string
+    fetched_at: number
+    groups: Record<string, string>
+    group_ratios: Record<string, number>
+    models: CatalogModelEntry[]
+  }>()
   private presetsCache?: { fetched_at: number; items: HydratedPreset[] }
   private readonly objectUrls = new Map<string, string>()
   private readonly activeJobs = new Set<string>()
@@ -693,8 +699,14 @@ class BrowserRuntime implements StudioRuntime {
         setup_prompts: this.browserSetupPrompts(),
       }
     }
-    if (method === 'GET' && url.pathname === '/api/catalog') return this.catalogSnapshot(false)
-    if (method === 'POST' && url.pathname === '/api/catalog/sync') return this.catalogSnapshot(true)
+    if (method === 'GET' && url.pathname === '/api/catalog') {
+      const qBase = String(url.searchParams.get('base_url') || '').trim()
+      const qForce = url.searchParams.get('refresh') === '1'
+      return this.catalogSnapshot(qForce, qBase)
+    }
+    if (method === 'POST' && url.pathname === '/api/catalog/sync') {
+      return this.catalogSnapshot(true, String(payload.base_url || '').trim())
+    }
     if (method === 'GET' && url.pathname === '/api/settings') return this.settingsSnapshot()
     if (method === 'POST' && url.pathname === '/api/settings/keyring') return this.setKeyringOptions(payload)
     if (method === 'GET' && url.pathname === '/api/storage') return this.storageSnapshot()
@@ -735,12 +747,13 @@ class BrowserRuntime implements StudioRuntime {
     throw new Error(`浏览器运行时不支持 ${method} ${url.pathname}`)
   }
 
-  private async catalogSnapshot(force = false) {
+  private async catalogSnapshot(force = false, requestedBaseUrl = '') {
     const stored = await this.db.getAll('connections') as StoredConnection[]
-    const rawCandidate = stored[0]?.base_url || DEFAULT_BASE_URL
+    const rawCandidate = requestedBaseUrl || stored[0]?.base_url || DEFAULT_BASE_URL
     const baseUrl = isPresetProxyUrl(rawCandidate) ? DEFAULT_BASE_URL : cleanBaseUrl(rawCandidate)
-    if (this.catalogCache && !force && this.catalogCache.base_url === baseUrl && Date.now() - this.catalogCache.fetched_at < 3600_000) {
-      return { ...this.catalogCache, video_specs: BUILTIN_VIDEO_SPECS }
+    const cached = this.catalogCacheBySite.get(baseUrl)
+    if (cached && !force && Date.now() - cached.fetched_at < 3600_000) {
+      return { ...cached, video_specs: BUILTIN_VIDEO_SPECS }
     }
     try {
       let resp: Response | null = null
@@ -763,6 +776,13 @@ class BrowserRuntime implements StudioRuntime {
           if (k && k.toLowerCase() !== 'auto') groups[k.trim()] = String(v || '').trim()
         }
       }
+      const group_ratios: Record<string, number> = {}
+      if (plainRecord(raw?.group_ratio)) {
+        for (const [k, v] of Object.entries(raw.group_ratio)) {
+          const num = Number(v)
+          if (k && Number.isFinite(num)) group_ratios[k.trim()] = num
+        }
+      }
       const models: CatalogModelEntry[] = []
       for (const item of Array.isArray(raw?.data) ? raw.data : []) {
         if (!plainRecord(item) || !item.model_name) continue
@@ -783,6 +803,17 @@ class BrowserRuntime implements StudioRuntime {
           : isImage
             ? (!forceOpenai && lowerId.startsWith('gemini-') ? 'gemini' : 'openai')
             : (endpoints.includes('anthropic') && !endpoints.includes('openai') ? 'anthropic' : 'openai')
+        const variants = Array.isArray(item.billing_plugin_variants)
+          ? item.billing_plugin_variants
+              .filter((v: any) => plainRecord(v) && v.billing_expr)
+              .slice(0, 4)
+              .map((v: any) => ({
+                plugin_key: String(v.plugin_key || '').trim(),
+                plugin_name: String(v.plugin_name || '').trim(),
+                billing_mode: String(v.billing_mode || '').trim(),
+                billing_expr: String(v.billing_expr || '').trim(),
+              }))
+          : undefined
         models.push({
           id,
           kind,
@@ -791,12 +822,20 @@ class BrowserRuntime implements StudioRuntime {
           endpoints,
           tags,
           description: String(item.description || '').trim(),
+          quota_type: Number(item.quota_type || 0),
+          model_price: Number(item.model_price || 0),
+          model_ratio: Number(item.model_ratio || 0),
+          completion_ratio: Number(item.completion_ratio || 0),
+          billing_mode: String(item.billing_mode || '').trim(),
+          billing_expr: String(item.billing_expr || '').trim(),
+          ...(variants?.length ? { billing_plugin_variants: variants } : {}),
           ...(isVideo ? { video_spec: videoModelSpec(id) } : {}),
         })
       }
       updateDynamicModelCatalog(models)
-      this.catalogCache = { base_url: baseUrl, fetched_at: Date.now(), groups, models }
-      return { ...this.catalogCache, video_specs: BUILTIN_VIDEO_SPECS }
+      const entry = { base_url: baseUrl, fetched_at: Date.now(), groups, group_ratios, models }
+      this.catalogCacheBySite.set(baseUrl, entry)
+      return { ...entry, video_specs: BUILTIN_VIDEO_SPECS }
     } catch {
       const fallbackModels: CatalogModelEntry[] = Object.entries(BUILTIN_VIDEO_SPECS).map(([id, spec]) => ({
         id,
@@ -808,7 +847,7 @@ class BrowserRuntime implements StudioRuntime {
         description: spec.label,
         video_spec: spec,
       }))
-      return { base_url: baseUrl, fetched_at: 0, groups: {}, models: fallbackModels, video_specs: BUILTIN_VIDEO_SPECS }
+      return { base_url: baseUrl, fetched_at: 0, groups: {}, group_ratios: {}, models: fallbackModels, video_specs: BUILTIN_VIDEO_SPECS }
     }
   }
 
@@ -2431,32 +2470,83 @@ class BrowserRuntime implements StudioRuntime {
         lastFrame = lfAsset.remote_url
       }
     }
-    const refs: string[] = Array.isArray(payload.reference_images) ? payload.reference_images.map(String).filter(Boolean) : []
-    if (Array.isArray(payload.reference_asset_ids)) {
-      for (const id of payload.reference_asset_ids) {
-        const asset = await this.db.get('images', String(id)) as StoredImage | undefined
-        if (!asset) continue
-        if (asset.media_type === 'video') continue
-        if (asset.blob) {
-          const refToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-image.png')
-          internalBlobRefs.push(refToken)
-          refs.push(refToken)
-        } else if (asset.remote_url) {
-          refs.push(asset.remote_url)
+    const refs: string[] = []
+    if (Array.isArray(payload.ordered_reference_images) && payload.ordered_reference_images.length) {
+      for (const entry of payload.ordered_reference_images) {
+        if (!plainRecord(entry)) continue
+        const kindTag = String(entry.kind || '').toLowerCase()
+        const rawVal = String(entry.value || '').trim()
+        if (!rawVal) continue
+        if (kindTag === 'asset') {
+          const asset = await this.db.get('images', rawVal) as StoredImage | undefined
+          if (!asset || asset.media_type === 'video') continue
+          if (asset.blob) {
+            const refToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-image.png')
+            internalBlobRefs.push(refToken)
+            refs.push(refToken)
+          } else if (asset.remote_url) {
+            refs.push(asset.remote_url)
+          }
+        } else {
+          refs.push(rawVal)
+        }
+      }
+    } else {
+      if (Array.isArray(payload.reference_images)) {
+        refs.push(...payload.reference_images.map(String).filter(Boolean))
+      }
+      if (Array.isArray(payload.reference_asset_ids)) {
+        for (const id of payload.reference_asset_ids) {
+          const asset = await this.db.get('images', String(id)) as StoredImage | undefined
+          if (!asset) continue
+          if (asset.media_type === 'video') continue
+          if (asset.blob) {
+            const refToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-image.png')
+            internalBlobRefs.push(refToken)
+            refs.push(refToken)
+          } else if (asset.remote_url) {
+            refs.push(asset.remote_url)
+          }
         }
       }
     }
-    const refVideos: string[] = Array.isArray(payload.reference_videos) ? payload.reference_videos.map(String).filter(Boolean) : []
-    if (Array.isArray(payload.reference_video_asset_ids)) {
-      for (const id of payload.reference_video_asset_ids) {
-        const asset = await this.db.get('images', String(id)) as StoredImage | undefined
-        if (!asset || asset.media_type !== 'video') continue
-        if (asset.blob) {
-          const vidToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-video.mp4')
-          internalBlobRefs.push(vidToken)
-          refVideos.push(vidToken)
-        } else if (asset.remote_url) {
-          refVideos.push(asset.remote_url)
+
+    const refVideos: string[] = []
+    if (Array.isArray(payload.ordered_reference_videos) && payload.ordered_reference_videos.length) {
+      for (const entry of payload.ordered_reference_videos) {
+        if (!plainRecord(entry)) continue
+        const kindTag = String(entry.kind || '').toLowerCase()
+        const rawVal = String(entry.value || '').trim()
+        if (!rawVal) continue
+        if (kindTag === 'asset') {
+          const asset = await this.db.get('images', rawVal) as StoredImage | undefined
+          if (!asset || asset.media_type !== 'video') continue
+          if (asset.blob) {
+            const vidToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-video.mp4')
+            internalBlobRefs.push(vidToken)
+            refVideos.push(vidToken)
+          } else if (asset.remote_url) {
+            refVideos.push(asset.remote_url)
+          }
+        } else {
+          refVideos.push(rawVal)
+        }
+      }
+    } else {
+      if (Array.isArray(payload.reference_videos)) {
+        refVideos.push(...payload.reference_videos.map(String).filter(Boolean))
+      }
+      if (Array.isArray(payload.reference_video_asset_ids)) {
+        for (const id of payload.reference_video_asset_ids) {
+          const asset = await this.db.get('images', String(id)) as StoredImage | undefined
+          if (!asset || asset.media_type !== 'video') continue
+          if (asset.blob) {
+            const vidToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-video.mp4')
+            internalBlobRefs.push(vidToken)
+            refVideos.push(vidToken)
+          } else if (asset.remote_url) {
+            refVideos.push(asset.remote_url)
+          }
         }
       }
     }

@@ -2493,13 +2493,15 @@ class Jobs:
         media_type = requested_media_type if requested_media_type in {"image", "video"} else ("video" if info.get("kind") == "video" else "image")
         prompt = clean_multiline(payload.get("prompt"))
         grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
+        ordered_img_count = len(payload.get("ordered_reference_images") or []) if isinstance(payload.get("ordered_reference_images"), list) else 0
+        legacy_img_count = len(payload.get("reference_images") or []) + len(payload.get("reference_asset_ids") or [])
         has_single_grok_ref = (
             media_type == "video"
             and model.lower() == "grok-imagine-video-1.5"
             and grok_ref_mode != "reference"
             and not clean(payload.get("last_frame"))
             and not clean(payload.get("last_frame_asset_id"))
-            and (len(payload.get("reference_images") or []) + len(payload.get("reference_asset_ids") or [])) == 1
+            and (ordered_img_count if ordered_img_count > 0 else legacy_img_count) == 1
         )
         if (not prompt and not has_single_grok_ref) or len(prompt) > 100_000:
             raise ValueError("prompt is required and must not exceed 100,000 characters")
@@ -2569,51 +2571,93 @@ class Jobs:
 
         max_imgs = max(1, int(spec.get("max_reference_images", 14) or 14))
         reference_urls: list[str] = []
-        raw_refs = payload.get("reference_images") or []
-        if isinstance(raw_refs, list):
-            for item in raw_refs[:max_imgs]:
-                val = str(item or "").strip()
-                if val.lower().startswith(("https://", "http://", "data:image/")):
-                    reference_urls.append(val)
-
-        ref_asset_ids = payload.get("reference_asset_ids") or []
-        if isinstance(ref_asset_ids, list):
-            for asset_id in ref_asset_ids[:max_imgs]:
-                if len(reference_urls) >= max_imgs:
-                    break
-                asset = self.gallery.get_asset(clean(asset_id))
-                if not asset or asset["media_type"] != "image":
+        ordered_ref_imgs = payload.get("ordered_reference_images")
+        if isinstance(ordered_ref_imgs, list) and ordered_ref_imgs:
+            for entry in ordered_ref_imgs[:max_imgs]:
+                if not isinstance(entry, dict):
                     continue
-                if asset["path"].is_file():
-                    reference_urls.append(str(asset["path"]))
-                elif asset.get("remote_url"):
-                    reference_urls.append(asset["remote_url"])
+                kind_tag = clean(entry.get("kind")).lower()
+                raw_val = str(entry.get("value") or "").strip()
+                if not raw_val:
+                    continue
+                if kind_tag == "asset":
+                    asset = self.gallery.get_asset(clean(raw_val))
+                    if not asset or asset["media_type"] != "image":
+                        continue
+                    if asset["path"].is_file():
+                        reference_urls.append(str(asset["path"]))
+                    elif asset.get("remote_url"):
+                        reference_urls.append(asset["remote_url"])
+                elif raw_val.lower().startswith(("https://", "http://", "data:image/")):
+                    reference_urls.append(raw_val)
+        else:
+            raw_refs = payload.get("reference_images") or []
+            if isinstance(raw_refs, list):
+                for item in raw_refs[:max_imgs]:
+                    val = str(item or "").strip()
+                    if val.lower().startswith(("https://", "http://", "data:image/")):
+                        reference_urls.append(val)
+
+            ref_asset_ids = payload.get("reference_asset_ids") or []
+            if isinstance(ref_asset_ids, list):
+                for asset_id in ref_asset_ids[:max_imgs]:
+                    if len(reference_urls) >= max_imgs:
+                        break
+                    asset = self.gallery.get_asset(clean(asset_id))
+                    if not asset or asset["media_type"] != "image":
+                        continue
+                    if asset["path"].is_file():
+                        reference_urls.append(str(asset["path"]))
+                    elif asset.get("remote_url"):
+                        reference_urls.append(asset["remote_url"])
 
         max_vids = int(spec.get("max_reference_videos", 0) or 0)
         reference_videos: list[str] = []
-        raw_ref_videos = payload.get("reference_videos") or []
-        if isinstance(raw_ref_videos, list) and raw_ref_videos:
+        ordered_ref_vids = payload.get("ordered_reference_videos")
+        if isinstance(ordered_ref_vids, list) and ordered_ref_vids:
             if not spec.get("supports_reference_videos"):
                 raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
-            for item in raw_ref_videos[: max(1, max_vids)]:
-                val = str(item or "").strip()
-                if val.lower().startswith(("https://", "http://", "data:video/")):
-                    reference_videos.append(val)
-
-        ref_vid_asset_ids = payload.get("reference_video_asset_ids") or []
-        if isinstance(ref_vid_asset_ids, list) and ref_vid_asset_ids:
-            if not spec.get("supports_reference_videos"):
-                raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
-            for asset_id in ref_vid_asset_ids[: max(1, max_vids)]:
-                if max_vids and len(reference_videos) >= max_vids:
-                    break
-                asset = self.gallery.get_asset(clean(asset_id))
-                if not asset or asset["media_type"] != "video":
+            for entry in ordered_ref_vids[: max(1, max_vids)]:
+                if not isinstance(entry, dict):
                     continue
-                if asset["path"].is_file():
-                    reference_videos.append(str(asset["path"]))
-                elif asset.get("remote_url"):
-                    reference_videos.append(asset["remote_url"])
+                kind_tag = clean(entry.get("kind")).lower()
+                raw_val = str(entry.get("value") or "").strip()
+                if not raw_val:
+                    continue
+                if kind_tag == "asset":
+                    asset = self.gallery.get_asset(clean(raw_val))
+                    if not asset or asset["media_type"] != "video":
+                        continue
+                    if asset["path"].is_file():
+                        reference_videos.append(str(asset["path"]))
+                    elif asset.get("remote_url"):
+                        reference_videos.append(asset["remote_url"])
+                elif raw_val.lower().startswith(("https://", "http://", "data:video/")):
+                    reference_videos.append(raw_val)
+        else:
+            raw_ref_videos = payload.get("reference_videos") or []
+            if isinstance(raw_ref_videos, list) and raw_ref_videos:
+                if not spec.get("supports_reference_videos"):
+                    raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
+                for item in raw_ref_videos[: max(1, max_vids)]:
+                    val = str(item or "").strip()
+                    if val.lower().startswith(("https://", "http://", "data:video/")):
+                        reference_videos.append(val)
+
+            ref_vid_asset_ids = payload.get("reference_video_asset_ids") or []
+            if isinstance(ref_vid_asset_ids, list) and ref_vid_asset_ids:
+                if not spec.get("supports_reference_videos"):
+                    raise ValueError(f"模型 {model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）")
+                for asset_id in ref_vid_asset_ids[: max(1, max_vids)]:
+                    if max_vids and len(reference_videos) >= max_vids:
+                        break
+                    asset = self.gallery.get_asset(clean(asset_id))
+                    if not asset or asset["media_type"] != "video":
+                        continue
+                    if asset["path"].is_file():
+                        reference_videos.append(str(asset["path"]))
+                    elif asset.get("remote_url"):
+                        reference_videos.append(asset["remote_url"])
 
         max_auds = int(spec.get("max_reference_audios", 0) or 0)
         reference_audios: list[str] = []
@@ -3377,13 +3421,14 @@ class AppServer(ThreadingHTTPServer):
                 return candidate
         return vids[0] if vids else "seedance2.5"
 
-    def catalog_snapshot(self, *, force: bool = False) -> dict[str, Any]:
-        base_url = self.settings.snapshot().get("base_url") or DEFAULT_BASE_URL
-        catalog = sync_pricing_catalog(base_url, force=force)
+    def catalog_snapshot(self, *, base_url: str | None = None, force: bool = False) -> dict[str, Any]:
+        target_base = clean(base_url) or self.settings.snapshot().get("base_url") or DEFAULT_BASE_URL
+        catalog = sync_pricing_catalog(target_base, force=force)
         return {
-            "base_url": catalog.get("base_url", base_url),
+            "base_url": catalog.get("base_url", target_base),
             "fetched_at": catalog.get("fetched_at", 0),
             "groups": catalog.get("groups", {}),
+            "group_ratios": catalog.get("group_ratios", {}),
             "models": list((catalog.get("models") or {}).values()),
             "video_specs": BUILTIN_VIDEO_SPECS,
         }
@@ -3585,7 +3630,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response({"error": "origin forbidden"}, HTTPStatus.FORBIDDEN); return
             self.json_response({"token": self.server.token}); return
         if parsed_path.path == "/api/catalog":
-            self.json_response(self.server.catalog_snapshot(force=False)); return
+            q_params = parse_qs(parsed_path.query)
+            q_base = clean(q_params.get("base_url", [""])[0])
+            q_force = q_params.get("refresh", ["0"])[0] == "1"
+            self.json_response(self.server.catalog_snapshot(base_url=q_base or None, force=q_force)); return
         if parsed_path.path == "/api/system/update":
             try:
                 self.json_response(fetch_latest_tag())
