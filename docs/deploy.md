@@ -41,6 +41,17 @@ cd /opt/image-studio && sudo docker compose stop
 
 两者都占用 `127.0.0.1:8765`，不能同时运行。
 
+## 环境变量
+
+`/opt/image-studio/.env` 控制前端显示与网关锁定（改完 `docker compose up -d` 生效，无需重建镜像）：
+
+```ini
+STUDIO_HIDE_VIDEO=true
+STUDIO_HIDE_PROMPT_UNLOCK=true
+STUDIO_LOCK_BASE_URL=true
+STUDIO_BASE_URL=https://api.aikun.chat
+```
+
 ## 校验
 
 ```bash
@@ -51,5 +62,6 @@ docker logs --tail 50 image-studio
 ## 注意
 
 - 本仓库已关闭自动更新，升级只走 `git pull` + 重新构建
+- 只改 `.env` 不需要重建镜像，`docker compose up -d` 会重新生成 `/runtime-config.js`
 - 前端产物已入库；只改 `web/src` 而不重新构建，线上不会有变化
 - 网关地址在页面「设置 → 连接」里配置，默认 `https://api.aikun.chat`

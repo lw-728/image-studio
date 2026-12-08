@@ -20,24 +20,6 @@
           <span class="ka-brand-title">image-studio</span>
           <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
         </button>
-        <button
-          type="button"
-          class="ka-ver-pill"
-          title="当前版本"
-          @click="openSettings('updates')"
-        >
-          <span>v{{ appVersion }}</span>
-        </button>
-        <a
-          class="ka-github-link"
-          href="https://github.com/lw-728/image-studio"
-          target="_blank"
-          rel="noreferrer"
-          title="GitHub 仓库 (lw-728/image-studio)"
-          aria-label="GitHub 仓库"
-        >
-          <Icon icon="lucide:github" width="15" height="15" />
-        </a>
 
         <ProjectFolderPopover
           :folders="projectFolders"
@@ -2419,6 +2401,7 @@
                   <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px">
                     <strong style="font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.title }}</strong>
                     <button
+                      v-if="promptUnlockEnabled || item.prompt"
                       type="button"
                       class="ka-btn sm"
                       style="height: 25px; padding: 0 10px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px"
@@ -2641,9 +2624,9 @@
               ></div>
             </div>
 
-            <div v-else-if="imageViewerSource === 'prompt'" class="ka-field">
+            <div v-else-if="imageViewerSource === 'prompt' && promptUnlockEnabled" class="ka-field">
               <div class="ka-label">
-                <span>云端加密提示词</span>
+                <span>原卡提示词</span>
                 <span class="ka-pill">按密钥对话计费</span>
               </div>
               <div style="padding: 11px 12px; border-radius: 10px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.55">
@@ -2651,7 +2634,7 @@
               </div>
             </div>
 
-            <div v-if="imageViewerSource === 'prompt'" class="ka-field">
+            <div v-if="imageViewerSource === 'prompt' && promptUnlockEnabled" class="ka-field">
               <div class="ka-label">
                 <span>AI 同款主体/细节改写（选填）</span>
               </div>
@@ -2718,7 +2701,7 @@
                 </template>
                 <template v-else>
                   <button
-                    v-if="!selectedImage.prompt || promptViewerTwist.trim()"
+                    v-if="promptUnlockEnabled && (!selectedImage.prompt || promptViewerTwist.trim())"
                     type="button"
                     class="ka-btn primary"
                     :disabled="promptUnlockBusy"
@@ -3039,6 +3022,7 @@ import {
   type CostEstimateResult,
   type SitePricingCatalog,
 } from './pricingEstimator'
+import { videoEnabled, promptUnlockEnabled } from './runtimeConfig'
 
 type ToastTone = 'success' | 'info' | 'warning' | 'error'
 type ToastEntry = { id: string; type: ToastTone; message: string }
@@ -3211,21 +3195,21 @@ const rerunningInspectorJob = ref<boolean>(false)
 const thinkExpandedMap = reactive<Record<string, boolean>>({})
 const mobileStudioPane = ref<'controls' | 'stage'>('controls')
 
-const headerNavOptions: TabOption<WorkspaceView>[] = [
+const headerNavOptions = computed<TabOption<WorkspaceView>[]>(() => [
   { value: 'agent', label: 'Agent', icon: 'lucide:sparkles' },
   { value: 'create', label: '图片', icon: 'lucide:image' },
-  { value: 'video', label: '视频', icon: 'lucide:clapperboard' },
+  ...(videoEnabled ? [{ value: 'video' as WorkspaceView, label: '视频', icon: 'lucide:clapperboard' }] : []),
   { value: 'prompts', label: '提示词集', icon: 'lucide:book-open' },
   { value: 'gallery', label: '作品归档', icon: 'lucide:layers' },
-]
+])
 
-const mobileNavItems: Array<{ value: WorkspaceView; shortLabel: string; icon: string }> = [
+const mobileNavItems = computed<Array<{ value: WorkspaceView; shortLabel: string; icon: string }>>(() => [
   { value: 'agent', shortLabel: 'Agent', icon: 'lucide:sparkles' },
   { value: 'create', shortLabel: '图片', icon: 'lucide:image' },
-  { value: 'video', shortLabel: '视频', icon: 'lucide:clapperboard' },
+  ...(videoEnabled ? [{ value: 'video' as WorkspaceView, shortLabel: '视频', icon: 'lucide:clapperboard' }] : []),
   { value: 'prompts', shortLabel: '提示词', icon: 'lucide:book-open' },
   { value: 'gallery', shortLabel: '归档', icon: 'lucide:layers' },
-]
+])
 
 const mobileHeaderTitle = computed(() => {
   if (activeView.value === 'agent') {
@@ -4323,7 +4307,7 @@ const balancedPromptColumns = computed(() => (
 const galleryMediaTabOptions = computed<TabOption<'all' | 'image' | 'video'>[]>(() => [
   { value: 'all', label: `全部 (${storageStatus.image_count || 0})` },
   { value: 'image', label: `图像 (${storageStatus.photo_count ?? storageStatus.image_count ?? 0})` },
-  { value: 'video', label: `视频 (${storageStatus.video_count ?? 0})` },
+  ...(videoEnabled ? [{ value: 'video' as const, label: `视频 (${storageStatus.video_count ?? 0})` }] : []),
 ])
 
 function downloadHref(url: string) {
@@ -8033,7 +8017,7 @@ async function requestGalleryPage(pageNumber: number, version: number) {
     offset: String((Math.max(1, pageNumber) - 1) * limit),
     limit: String(limit),
     sort: gallerySort.value,
-    media_type: galleryMediaType.value,
+    media_type: videoEnabled ? galleryMediaType.value : 'image',
   })
   if (galleryProjectFilter.value === '__starred__') {
     params.set('starred', '1')
@@ -8044,7 +8028,10 @@ async function requestGalleryPage(pageNumber: number, version: number) {
   try {
     const page = await api(`/api/gallery?${params.toString()}`)
     if (version !== galleryRequestVersion) return
-    galleryItems.value = page.items
+    // 视频功能关闭时，归档里不展示视频条目
+    galleryItems.value = videoEnabled
+      ? page.items
+      : (page.items || []).filter((item: GalleryItem) => (item.media_type || 'image') !== 'video')
     galleryPage.value = page.page
     galleryPageCount.value = page.page_count
   } finally {
@@ -8119,6 +8106,8 @@ async function downloadGalleryArchive() {
 
 // Helpers
 async function switchView(view: WorkspaceView) {
+  // 视频功能被关闭时，任何指向视频页的跳转都退回图片页
+  if (view === 'video' && !videoEnabled) view = 'create'
   activeView.value = view
   if (view === 'create' || view === 'video') void loadJobHistory(true)
   if (view === 'agent' || view === 'create' || view === 'video') void loadBoardAssets()

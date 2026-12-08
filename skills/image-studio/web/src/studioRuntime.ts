@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb'
 import JSZip from 'jszip'
+import { studioConfig } from './runtimeConfig'
 import {
   BUILTIN_VIDEO_SPECS,
   classifyModelKind,
@@ -432,6 +433,10 @@ function matchesAllowedModels(modelId: string, patterns: string[]): boolean {
 }
 
 function cleanBaseUrl(value: unknown) {
+  // 平台锁定网关：忽略用户填写的地址，强制走配置的入口
+  if (studioConfig.lockBaseUrl && studioConfig.baseUrl) {
+    return studioConfig.baseUrl.replace(/\/+$/, '')
+  }
   const raw = String(value || DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
   if (isPresetProxyUrl(raw)) return raw
   let parsed: URL
@@ -1123,7 +1128,7 @@ class BrowserRuntime implements StudioRuntime {
       active_connection: active,
       connections,
       keyring: { image_models, video_models, chat_models, model_owners },
-      base_url: active.base_url,
+      base_url: cleanBaseUrl(active.base_url),
       default_model: active.default_model,
       key_configured: active.key_configured,
       key_source: active.key_source,

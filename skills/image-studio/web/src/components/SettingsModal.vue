@@ -59,13 +59,14 @@
             <div class="ka-field">
               <div class="ka-label">
                 <span>接口地址</span>
-                <a href="https://api.aikun.chat/keys" target="_blank" rel="noreferrer" class="ka-link">获取密钥 ↗</a>
+                <span v-if="studioConfig.lockBaseUrl" class="ka-pill">平台统一配置</span>
+                <a v-else href="https://api.aikun.chat/keys" target="_blank" rel="noreferrer" class="ka-link">获取密钥 ↗</a>
               </div>
               <input
-                :value="connectionForm.base_url"
+                :value="studioConfig.lockBaseUrl ? studioConfig.baseUrl : connectionForm.base_url"
                 class="ka-input"
-                :disabled="editingConnection?.readonly"
-                placeholder="https://api.aikun.chat"
+                :disabled="studioConfig.lockBaseUrl || editingConnection?.readonly"
+                :placeholder="studioConfig.baseUrl || 'https://api.aikun.chat'"
                 @input="$emit('update-form', { base_url: ($event.target as HTMLInputElement).value })"
               />
             </div>
@@ -259,6 +260,7 @@
 import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
 import SegmentedTabs from './SegmentedTabs.vue'
+import { studioConfig } from '../runtimeConfig'
 
 const props = defineProps<{
   open: boolean

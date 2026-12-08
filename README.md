@@ -18,6 +18,29 @@
 | 视频生成 | Seedance 全系、Grok Video、Wan、MAGI-2、MiniMax H3、Muse Video，统一异步任务流 |
 | 提示词画廊 | 本地内置提示词卡片，支持检索、分类筛选、参考图预览与一键带入 |
 
+
+## 运行时开关（环境变量）
+
+前端在容器启动时读取 `/runtime-config.js`，改开关只要重启容器，**不用重新构建镜像**。
+
+| 变量 | 取值 | 作用 |
+| :-- | :-- | :-- |
+| `STUDIO_HIDE_VIDEO` | `true` / `false` | 隐藏「视频」页面，并从作品归档里剔除视频条目（功能本身保留，改回 `false` 即恢复） |
+| `STUDIO_HIDE_PROMPT_UNLOCK` | `true` / `false` | 隐藏「解锁完整提示词」入口（原服务端的加密词库已移除，网关没提供 `klong-prompt-pro` 时建议开启） |
+| `STUDIO_LOCK_BASE_URL` | `true` / `false` | 锁定接口地址，客户不能在设置里修改 |
+| `STUDIO_BASE_URL` | URL | 锁定后强制使用的网关地址，默认 `https://api.aikun.chat` |
+
+在 `docker-compose.yml` 同目录放一个 `.env`：
+
+```ini
+STUDIO_HIDE_VIDEO=true
+STUDIO_HIDE_PROMPT_UNLOCK=true
+STUDIO_LOCK_BASE_URL=true
+STUDIO_BASE_URL=https://api.aikun.chat
+```
+
+改完 `docker compose up -d` 生效。
+
 ## 部署
 
 服务器（Docker）：
