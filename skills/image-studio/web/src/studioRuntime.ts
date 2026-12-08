@@ -78,6 +78,8 @@ type StoredConnection = {
 
 type StoredImage = {
   id: string
+  /** 归档时间；空字符串表示仍在画作舞台（未归档） */
+  archived_at?: string
   media_type?: 'image' | 'video'
   is_reference_only?: boolean
   reference_ids?: string[]
@@ -1683,12 +1685,26 @@ class BrowserRuntime implements StudioRuntime {
     }
   }
 
-  private async galleryRecords(keyword = '', mediaType = 'all', projectId = 'all', starredOnly = false) {
+  private async galleryRecords(
+    keyword = '',
+    mediaType = 'all',
+    projectId = 'all',
+    starredOnly = false,
+    archive = 'all',
+  ) {
     const value = keyword.trim().toLocaleLowerCase()
     const folders = await this.storedProjectFolders()
     const validIds = new Set(folders.map((f) => f.id))
     const images = await this.db.getAll('images') as StoredImage[]
+    // 老数据迁移：没有 archived_at 字段的视为已归档，避免历史作品全部涌进画作舞台
+    const legacy = images.filter((image) => image.archived_at === undefined)
+    if (legacy.length) {
+      await Promise.all(legacy.map((image) => this.db.put('images', { ...image, archived_at: image.created_at })))
+      for (const image of legacy) image.archived_at = image.created_at
+    }
     return images.filter((image) => {
+      if (archive === 'pending' && image.archived_at) return false
+      if (archive === 'done' && !image.archived_at) return false
       if (image.is_reference_only) return false
       const kind = image.media_type || 'image'
       if (mediaType === 'image' && kind !== 'image') return false
@@ -1707,7 +1723,8 @@ class BrowserRuntime implements StudioRuntime {
     const mediaType = String(params.get('media_type') || 'all')
     const projectId = String(params.get('project_id') || 'all')
     const starredOnly = params.get('starred') === '1' || params.get('starred') === 'true'
-    const records = await this.galleryRecords(String(params.get('keyword') || ''), mediaType, projectId, starredOnly)
+    const archive = String(params.get('archive') || 'all')
+    const records = await this.galleryRecords(String(params.get('keyword') || ''), mediaType, projectId, starredOnly, archive)
     records.sort((left, right) => {
       let result = 0
       if (sort.startsWith('name_')) result = left.name.localeCompare(right.name, 'zh-CN')
@@ -1728,6 +1745,7 @@ class BrowserRuntime implements StudioRuntime {
       has_more: safeOffset + items.length < records.length,
       sort,
       media_type: mediaType,
+      archive,
     }
   }
 
@@ -1799,6 +1817,16 @@ class BrowserRuntime implements StudioRuntime {
       }
       await tx.done
       return { action: 'move_project', affected: images.length, project_id: targetProj }
+    }
+    if (action === 'archive' || action === 'unarchive') {
+      const images = await this.selectedImages(payload)
+      const stamp = action === 'archive' ? nowIso() : ''
+      const tx = this.db.transaction('images', 'readwrite')
+      for (const img of images) {
+        tx.store.put({ ...img, archived_at: stamp })
+      }
+      await tx.done
+      return { action, affected: images.length, archived: action === 'archive' }
     }
     if (action !== 'delete') throw new Error('不支持的作品库操作')
     const images = await this.selectedImages(payload)
@@ -2879,6 +2907,7 @@ class BrowserRuntime implements StudioRuntime {
             name,
             bytes: generated.blob.size,
             created_at: nowIso(),
+            archived_at: '',
             blob: generated.blob,
             prompt: job.prompt,
             model: job.model,

@@ -1108,7 +1108,7 @@
                 </template>
                 <template v-else>
                   <strong>画作舞台</strong>
-                  <span style="color: var(--st-text-3)">{{ boardImageAssets.length ? `近期 ${boardImageAssets.length} 张作品` : '等待提交任务' }}</span>
+                  <span style="color: var(--st-text-3)">{{ stageFeedImages.length ? `待归档 ${stageFeedImages.length} 张` : '暂无待归档作品' }}</span>
                 </template>
               </div>
 
@@ -1249,6 +1249,15 @@
                             <span>参考图</span>
                           </button>
                           <button
+                            type="button"
+                            class="ka-dock-btn"
+                            title="归档到作品归档（从画作舞台移出，不删除）"
+                            @click="archiveAssets([{ id: slot.image.id }], true)"
+                          >
+                            <Icon icon="lucide:archive" width="13" height="13" />
+                            <span>归档</span>
+                          </button>
+                          <button
                             v-if="videoEnabled"
                             type="button"
                             class="ka-dock-btn"
@@ -1339,10 +1348,12 @@
               </template>
 
               <!-- Continuous Folder Artwork Wall: stays visible right below active batch so consecutive generations accumulate naturally -->
-              <template v-if="folderFeedImageAssets.length">
+              <template v-if="stageFeedImages.length">
                 <div v-if="job" class="ka-folder-feed-divider">
-                  <span><strong>{{ activeProjectName }}</strong> 文件夹已沉淀作品 ({{ folderFeedImageAssets.length }})</span>
-                  <small style="color: var(--st-text-3)">点星标可跨文件夹随时引用</small>
+                  <span><strong>{{ activeProjectName }}</strong> 待归档作品 ({{ stageFeedImages.length }})</span>
+                  <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 10px" @click="archiveStageFeed">
+                    全部归档
+                  </button>
                 </div>
                 <div class="ka-true-masonry">
                   <div
@@ -1396,6 +1407,10 @@
                         <button type="button" class="ka-dock-btn" title="将此图设为参考图继续精修" @click="sendAssetToImage(img)">
                           <Icon icon="lucide:image-plus" width="13" height="13" />
                           <span>参考图</span>
+                        </button>
+                        <button type="button" class="ka-dock-btn" title="归档到作品归档（从画作舞台移出，不删除）" @click="archiveAssets([img], true)">
+                          <Icon icon="lucide:archive" width="13" height="13" />
+                          <span>归档</span>
                         </button>
                         <button v-if="videoEnabled" type="button" class="ka-dock-btn" title="以此图作为首帧生成视频" @click="sendAssetToVideo(img)">
                           <Icon icon="lucide:clapperboard" width="13" height="13" />
@@ -2435,6 +2450,15 @@
                   @update:model-value="setGalleryMediaType($event)"
                 />
 
+                <SegmentedTabs
+                  :model-value="galleryArchive"
+                  :options="galleryArchiveTabOptions"
+                  variant="capsule"
+                  size="sm"
+                  aria-label="归档状态筛选"
+                  @update:model-value="setGalleryArchive($event)"
+                />
+
                 <div class="ka-search-input-wrap" style="height: 36px; min-width: 220px">
                   <Icon icon="lucide:search" width="14" height="14" style="color: var(--st-text-3)" />
                   <input v-model="galleryKeyword" type="search" placeholder="搜索文件名或模型…" />
@@ -2493,6 +2517,22 @@
                 <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 6px">
                   <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.name }}</span>
                   <div v-if="item.media_type !== 'video'" style="display: flex; gap: 4px; flex-shrink: 0">
+                    <button
+                      v-if="(item as any).archived_at"
+                      type="button"
+                      class="ka-btn sm"
+                      style="height: 24px; padding: 0 9px; font-size: 11px"
+                      title="退回画作舞台"
+                      @click="archiveAssets([item], false)"
+                    >退回舞台</button>
+                    <button
+                      v-else
+                      type="button"
+                      class="ka-btn sm"
+                      style="height: 24px; padding: 0 9px; font-size: 11px"
+                      title="归档到作品归档"
+                      @click="archiveAssets([item], true)"
+                    >归档</button>
                     <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToImage(item)">改图</button>
                     <button v-if="videoEnabled" type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToVideo(item)">转视频</button>
                   </div>
@@ -3446,6 +3486,7 @@ const filters = reactive({ keyword: '', source: 'all', category: 'all' })
 const broken = reactive(new Set<string>())
 
 const galleryMediaType = ref<'all' | 'image' | 'video'>('all')
+const galleryArchive = ref<'all' | 'pending' | 'done'>('all')
 const galleryItems = ref<GalleryItem[]>([])
 const galleryKeyword = ref('')
 const gallerySort = ref('created_desc')
@@ -3572,6 +3613,8 @@ const boardImageAssets = computed(() => (
 const boardVideoAssets = computed(() => (
   boardAssets.value.filter((item) => item.media_type === 'video' && (item.project_id || 'default') === activeProjectId.value)
 ))
+// 画作舞台：只显示还没归档的作品；归档后从舞台消失，进入作品归档
+const stageFeedImages = computed(() => folderFeedImageAssets.value.filter((item: any) => !item.archived_at))
 const folderFeedImageAssets = computed(() => {
   const activeBatchIds = new Set(
     (job.value?.result?.images || []).map((img: any) => String(img?.id || '')).filter(Boolean),
@@ -4292,7 +4335,7 @@ const promptColCount = computed(() => {
 })
 
 const balancedBoardColumns = computed(() => (
-  distributeBalancedColumns(folderFeedImageAssets.value, boardColCount.value, (img) => (
+  distributeBalancedColumns(stageFeedImages.value, boardColCount.value, (img) => (
     (img.width && img.height && img.width > 0) ? (img.height / img.width) : 1
   ))
 ))
@@ -4302,6 +4345,17 @@ const balancedPromptColumns = computed(() => (
     it.preview ? 1.15 : 0.65
   ))
 ))
+
+const galleryArchiveTabOptions: TabOption<'all' | 'pending' | 'done'>[] = [
+  { value: 'all', label: '全部' },
+  { value: 'pending', label: '待归档' },
+  { value: 'done', label: '已归档' },
+]
+
+function setGalleryArchive(value: string) {
+  galleryArchive.value = value as 'all' | 'pending' | 'done'
+  void resetGallery(1)
+}
 
 const galleryMediaTabOptions = computed<TabOption<'all' | 'image' | 'video'>[]>(() => [
   { value: 'all', label: `全部 (${storageStatus.image_count || 0})` },
@@ -5648,6 +5702,33 @@ async function deleteProjectFolder(folder: ProjectFolderItem) {
   } catch (error: any) {
     showToast('error', error.message)
   }
+}
+
+async function archiveAssets(items: Array<Record<string, any>>, archived = true) {
+  const ids = items.map((item) => String(item?.id || '')).filter(Boolean)
+  if (!ids.length) return
+  try {
+    await api('/api/gallery/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: archived ? 'archive' : 'unarchive', scope: 'ids', ids }),
+    })
+    const stamp = archived ? new Date().toISOString() : ''
+    for (const list of [boardAssets.value, allMediaAssets.value, galleryItems.value]) {
+      for (const hit of list) {
+        if (ids.includes(String(hit.id))) (hit as any).archived_at = stamp
+      }
+    }
+    await loadBoardAssets()
+    if (activeView.value === 'gallery') await resetGallery(galleryPage.value)
+    showToast('success', archived ? `已归档 ${ids.length} 张，可在作品归档中查看` : `已退回画作舞台 ${ids.length} 张`)
+  } catch (error: any) {
+    showToast('error', error?.message || '归档失败')
+  }
+}
+
+async function archiveStageFeed() {
+  await archiveAssets(stageFeedImages.value, true)
 }
 
 async function toggleStarAsset(asset: Record<string, any>) {
@@ -8028,6 +8109,7 @@ async function requestGalleryPage(pageNumber: number, version: number) {
     sort: gallerySort.value,
     media_type: videoEnabled ? galleryMediaType.value : 'image',
   })
+  if (galleryArchive.value !== 'all') params.set('archive', galleryArchive.value)
   if (galleryProjectFilter.value === '__starred__') {
     params.set('starred', '1')
   } else if (galleryProjectFilter.value && galleryProjectFilter.value !== 'all') {
