@@ -354,6 +354,197 @@ def request_json(url: str, api_key: str, payload: dict[str, Any] | None, timeout
     raise last_exc
 
 
+def _decode_data_url_bytes(val: str, prefix: str) -> tuple[str, bytes, str] | None:
+    m = re.match(r"^data:([a-z0-9.+-]+/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([\s\S]+)$", val.strip(), re.IGNORECASE)
+    if not m:
+        return None
+    mime = m.group(1).lower()
+    raw = base64.b64decode(re.sub(r"\s+", "", m.group(2)))
+    ext = "bin"
+    if "jpeg" in mime or "jpg" in mime:
+        ext = "jpg"
+    elif "webp" in mime:
+        ext = "webp"
+    elif "gif" in mime:
+        ext = "gif"
+    elif mime.startswith("image/"):
+        ext = "png"
+    elif "quicktime" in mime:
+        ext = "mov"
+    elif "webm" in mime:
+        ext = "webm"
+    elif mime.startswith("video/"):
+        ext = "mp4"
+    elif "wav" in mime:
+        ext = "wav"
+    elif "m4a" in mime or mime == "audio/mp4":
+        ext = "m4a"
+    elif "aac" in mime:
+        ext = "aac"
+    elif "ogg" in mime:
+        ext = "ogg"
+    elif "flac" in mime:
+        ext = "flac"
+    elif mime.startswith("audio/"):
+        ext = "mp3"
+    return f"{prefix}.{ext}", raw, mime
+
+
+def build_video_multipart_body(
+    *,
+    model: str,
+    prompt: str,
+    seconds: int,
+    effective_res: str,
+    aspect_ratio: str,
+    task_mode: str,
+    ref_images: list[str],
+    ref_videos: list[str],
+    ref_audios: list[str],
+    last_frame: str,
+    grok_ref_mode: str = "auto",
+    style: int = 0,
+    seed: int | None = None,
+    spec: dict[str, Any] | None = None,
+) -> tuple[bytes, str] | None:
+    """Encode binary data-URL references as native multipart/form-data to bypass New API JS VM decode limits."""
+    all_refs = [*ref_images, *ref_videos, *ref_audios, *([last_frame] if last_frame else [])]
+    if not any(str(v or "").strip().lower().startswith("data:") for v in all_refs):
+        return None
+
+    spec_data = spec or video_model_spec(model)
+    lower_model = model.lower()
+    is_seedance = lower_model.startswith("seedance")
+    is_grok = lower_model == "grok-imagine-video-1.5"
+    eff_task_mode = task_mode if (is_seedance and task_mode in {"generate", "edit", "extend"}) else "generate"
+    safe_last_frame = str(last_frame or "").strip() if spec_data.get("supports_last_frame") else ""
+    grok_single_first = is_grok and len(ref_images) == 1 and not safe_last_frame and grok_ref_mode != "reference"
+
+    if lower_model == "muse-video" and any(str(v or "").strip().lower().startswith(("http://", "https://")) for v in ref_images):
+        return None
+
+    text_parts: list[tuple[str, str]] = [("model", model)]
+    clean_prompt = str(prompt or "").strip()
+    if clean_prompt:
+        text_parts.append(("prompt", clean_prompt))
+    text_parts.append(("seconds", str(seconds)))
+    text_parts.append(("resolution", effective_res))
+    text_parts.append(("aspect_ratio", aspect_ratio))
+    if is_seedance and eff_task_mode in {"edit", "extend"}:
+        text_parts.append(("task_mode", eff_task_mode))
+    if lower_model == "minimax-h3":
+        if 1 <= int(style or 0) <= 4:
+            text_parts.append(("style", str(int(style))))
+        if seed is not None and 0 <= int(seed) <= 2147483647:
+            text_parts.append(("seed", str(int(seed))))
+
+    file_parts: list[tuple[str, str, bytes, str]] = []
+
+    def add_item(field: str, val: str, prefix: str) -> None:
+        decoded = _decode_data_url_bytes(val, prefix)
+        if decoded is not None:
+            fname, raw_b, mime = decoded
+            file_parts.append((field, fname, raw_b, mime))
+        elif val.strip():
+            text_parts.append((field, val.strip()))
+
+    if lower_model == "muse-video":
+        for idx, item in enumerate(ref_images, 1):
+            add_item("input_reference", item, f"ref-image-{idx}")
+    elif is_grok:
+        if safe_last_frame:
+            add_item("last_frame", safe_last_frame, "last-frame")
+            if len(ref_images) >= 1:
+                add_item("input_reference", ref_images[0], "first-frame")
+            for idx, item in enumerate(ref_images[1:], 1):
+                add_item("reference_images", item, f"ref-image-{idx}")
+        elif grok_single_first:
+            add_item("input_reference", ref_images[0], "first-frame")
+        else:
+            for idx, item in enumerate(ref_images, 1):
+                add_item("reference_images", item, f"ref-image-{idx}")
+    elif is_seedance and eff_task_mode in {"edit", "extend"}:
+        add_item("reference_videos", ref_videos[0], "source-video")
+    elif is_seedance and safe_last_frame:
+        add_item("last_frame", safe_last_frame, "last-frame")
+        if len(ref_images) == 1:
+            add_item("first_frame", ref_images[0], "first-frame")
+    else:
+        for idx, item in enumerate(ref_images, 1):
+            add_item("reference_images", item, f"ref-image-{idx}")
+        for idx, item in enumerate(ref_videos, 1):
+            add_item("reference_videos", item, f"ref-video-{idx}")
+        for idx, item in enumerate(ref_audios, 1):
+            add_item("reference_audios", item, f"ref-audio-{idx}")
+
+    boundary = f"klong-video-{secrets.token_hex(16)}"
+    chunks: list[bytes] = []
+    for name, value in text_parts:
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8")
+        )
+    for field_name, filename, content, mime_type in file_parts:
+        safe_fn = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{field_name}"; filename="{safe_fn}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n".encode("utf-8")
+        )
+        chunks.extend((content, b"\r\n"))
+    chunks.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(chunks), boundary
+
+
+def request_multipart_json(url: str, api_key: str, body: bytes, boundary: str, timeout: int, *, retries: int = 3) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    ctx = _ssl_context()
+    for attempt in range(max(1, retries)):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+                "Connection": "close",
+                "User-Agent": USER_AGENT,
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                raw = resp.read(4 * 1024 * 1024)
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                if not isinstance(parsed, dict):
+                    raise RuntimeError("Video API response was not a JSON object")
+                return parsed
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace")
+            msg = f"HTTP {exc.code}: {detail[:1000]}"
+            if exc.code in TRANSIENT_HTTP_CODES:
+                last_exc = TransientVideoError(msg)
+                if attempt + 1 < retries:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise last_exc from exc
+            raise RuntimeError(msg) from exc
+        except (
+            urllib.error.URLError,
+            ssl.SSLError,
+            http.client.HTTPException,
+            ConnectionError,
+            TimeoutError,
+            OSError,
+        ) as exc:
+            reason = getattr(exc, "reason", exc)
+            last_exc = TransientVideoError(f"Network error: {reason}")
+            if attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise last_exc from exc
+    assert last_exc is not None
+    raise last_exc
+
+
 def validate_video_bytes(content: bytes) -> str:
     if len(content) >= 12 and content[4:8] == b"ftyp":
         return "video/mp4"
@@ -643,7 +834,27 @@ def main() -> int:
             manifest_payload["resolution"] = eff_resolution
             job_context["resolution"] = eff_resolution
 
-            created = request_json(api_endpoint(base_url, "/v1/videos"), api_key, submit_body, timeout=120, retries=3)
+            multipart_payload = build_video_multipart_body(
+                model=args.model,
+                prompt=args.prompt,
+                seconds=seconds,
+                effective_res=eff_resolution,
+                aspect_ratio=args.aspect_ratio,
+                task_mode=args.task_mode,
+                ref_images=refs,
+                ref_videos=ref_videos,
+                ref_audios=ref_audios,
+                last_frame=last_frame_norm,
+                grok_ref_mode=grok_ref_mode,
+                style=int(getattr(args, "style", 0) or 0),
+                seed=seed_val,
+                spec=spec,
+            )
+            if multipart_payload is not None:
+                mp_bytes, mp_boundary = multipart_payload
+                created = request_multipart_json(api_endpoint(base_url, "/v1/videos"), api_key, mp_bytes, mp_boundary, timeout=180, retries=3)
+            else:
+                created = request_json(api_endpoint(base_url, "/v1/videos"), api_key, submit_body, timeout=120, retries=3)
             remote_task_id = str(created.get("id") or created.get("task_id") or (created.get("data") or {}).get("id") or "").strip()
             if not remote_task_id:
                 raise RuntimeError(f"Video submit response did not include a task id: {json.dumps(created, ensure_ascii=False)[:300]}")

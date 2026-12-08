@@ -2218,6 +2218,159 @@ class BrowserRuntime implements StudioRuntime {
     return { body, effectiveRes, effectiveMode: 'text-to-video' }
   }
 
+  private parseDataUrlBlob(value: string, fallbackPrefix = 'item'): { blob: Blob; filename: string } | null {
+    const raw = String(value || '').trim()
+    const match = raw.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([\s\S]+)$/i)
+    if (!match) return null
+    const mime = match[1].toLowerCase()
+    const bin = atob(match[2].replace(/\s+/g, ''))
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+    let ext = 'bin'
+    if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg'
+    else if (mime.includes('webp')) ext = 'webp'
+    else if (mime.includes('gif')) ext = 'gif'
+    else if (mime.startsWith('image/')) ext = 'png'
+    else if (mime.includes('quicktime')) ext = 'mov'
+    else if (mime.includes('webm')) ext = 'webm'
+    else if (mime.startsWith('video/')) ext = 'mp4'
+    else if (mime.includes('wav')) ext = 'wav'
+    else if (mime.includes('m4a') || mime === 'audio/mp4') ext = 'm4a'
+    else if (mime.includes('aac')) ext = 'aac'
+    else if (mime.includes('ogg')) ext = 'ogg'
+    else if (mime.includes('flac')) ext = 'flac'
+    else if (mime.startsWith('audio/')) ext = 'mp3'
+    return {
+      blob: new Blob([bytes], { type: mime }),
+      filename: `${fallbackPrefix}.${ext}`,
+    }
+  }
+
+  private async tryBuildVideoMultipartFormData(opts: {
+    model: string
+    prompt: string
+    seconds: number
+    effectiveRes: string
+    aspectRatio: string
+    taskMode: string
+    refImages: string[]
+    refVideos: string[]
+    refAudios: string[]
+    lastFrame: string
+    grokRefMode?: string
+    style?: number
+    seed?: number | null
+  }): Promise<FormData | null> {
+    const allRefs = [...opts.refImages, ...opts.refVideos, ...opts.refAudios, ...(opts.lastFrame ? [opts.lastFrame] : [])]
+    const hasBinaryDataUrl = allRefs.some((v) => String(v || '').trim().toLowerCase().startsWith('data:'))
+    if (!hasBinaryDataUrl) return null
+
+    const lowerModel = String(opts.model || '').toLowerCase()
+    const isSeedance = lowerModel.startsWith('seedance')
+    const isGrok = lowerModel === 'grok-imagine-video-1.5'
+    const effTaskMode = (isSeedance && ['generate', 'edit', 'extend'].includes(opts.taskMode)) ? opts.taskMode : 'generate'
+    const spec = videoModelSpec(opts.model)
+    const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
+    const grokRefMode = String(opts.grokRefMode || 'auto').toLowerCase()
+    const grokSingleFirst = isGrok && opts.refImages.length === 1 && !safeLastFrame && grokRefMode !== 'reference'
+
+    const form = new FormData()
+    form.append('model', opts.model)
+    const cleanPrompt = String(opts.prompt || '').trim()
+    if (cleanPrompt) form.append('prompt', cleanPrompt)
+    form.append('seconds', String(opts.seconds))
+    form.append('resolution', opts.effectiveRes)
+    form.append('aspect_ratio', opts.aspectRatio)
+
+    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+      form.append('task_mode', effTaskMode)
+    }
+    if (lowerModel === 'minimax-h3') {
+      const st = Number(opts.style || 0)
+      if (st >= 1 && st <= 4) form.append('style', String(st))
+      if (opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647) {
+        form.append('seed', String(opts.seed))
+      }
+    }
+
+    const appendMediaItem = async (field: string, val: string, prefix: string): Promise<boolean> => {
+      const parsed = this.parseDataUrlBlob(val, prefix)
+      if (parsed) {
+        form.append(field, parsed.blob, parsed.filename)
+        return true
+      }
+      if (/^https?:\/\//i.test(val)) {
+        try {
+          const ctrl = new AbortController()
+          const timer = window.setTimeout(() => ctrl.abort(), 12000)
+          const res = await fetch(val, { signal: ctrl.signal, credentials: 'omit' }).finally(() => window.clearTimeout(timer))
+          if (res.ok) {
+            const b = await res.blob()
+            if (b.size > 0) {
+              const ext = (b.type.split('/')[1] || 'bin').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'bin'
+              form.append(field, b, `${prefix}.${ext}`)
+              return true
+            }
+          }
+        } catch {}
+        if (lowerModel === 'muse-video') return false
+        form.append(field, val)
+        return true
+      }
+      return false
+    }
+
+    if (lowerModel === 'muse-video') {
+      for (let i = 0; i < opts.refImages.length; i += 1) {
+        if (!(await appendMediaItem('input_reference', opts.refImages[i], `ref-image-${i + 1}`))) return null
+      }
+      return form
+    }
+
+    if (isGrok) {
+      if (safeLastFrame) {
+        if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+        if (opts.refImages.length >= 1) {
+          if (!(await appendMediaItem('input_reference', opts.refImages[0], 'first-frame'))) return null
+        }
+        for (let i = 1; i < opts.refImages.length; i += 1) {
+          if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i}`))) return null
+        }
+      } else if (grokSingleFirst) {
+        if (!(await appendMediaItem('input_reference', opts.refImages[0], 'first-frame'))) return null
+      } else {
+        for (let i = 0; i < opts.refImages.length; i += 1) {
+          if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+        }
+      }
+      return form
+    }
+
+    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+      if (!(await appendMediaItem('reference_videos', opts.refVideos[0], 'source-video'))) return null
+      return form
+    }
+
+    if (isSeedance && safeLastFrame) {
+      if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+      if (opts.refImages.length === 1) {
+        if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+      }
+      return form
+    }
+
+    for (let i = 0; i < opts.refImages.length; i += 1) {
+      if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+    }
+    for (let i = 0; i < opts.refVideos.length; i += 1) {
+      if (!(await appendMediaItem('reference_videos', opts.refVideos[i], `ref-video-${i + 1}`))) return null
+    }
+    for (let i = 0; i < opts.refAudios.length; i += 1) {
+      if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
+    }
+    return form
+  }
+
   private async createVideoJob(payload: Record<string, any>, model: string) {
     const spec = videoModelSpec(model)
     const prompt = String(payload.prompt || '').trim()
@@ -2325,21 +2478,59 @@ class BrowserRuntime implements StudioRuntime {
     }
     await this.db.put('jobs', job)
     this.activeJobs.add(job.id)
-    void this.runVideoJob(job.id, connection, apiKey, built.body).finally(() => this.activeJobs.delete(job.id))
+    const multipartCandidate = {
+      model,
+      prompt,
+      seconds,
+      effectiveRes: built.effectiveRes,
+      aspectRatio,
+      taskMode,
+      refImages: refs,
+      refVideos,
+      refAudios,
+      lastFrame,
+      grokRefMode,
+      style: h3Style,
+      seed: seedVal,
+    }
+    void this.runVideoJob(job.id, connection, apiKey, built.body, multipartCandidate).finally(() => this.activeJobs.delete(job.id))
     return job
   }
 
-  private async runVideoJob(jobId: string, connection: StoredConnection, apiKey: string, submitBody: Record<string, any>) {
+  private async runVideoJob(
+    jobId: string,
+    connection: StoredConnection,
+    apiKey: string,
+    submitBody: Record<string, any>,
+    multipartOpts?: {
+      model: string
+      prompt: string
+      seconds: number
+      effectiveRes: string
+      aspectRatio: string
+      taskMode: string
+      refImages: string[]
+      refVideos: string[]
+      refAudios: string[]
+      lastFrame: string
+      grokRefMode?: string
+      style?: number
+      seed?: number | null
+    },
+  ) {
     const started = performance.now()
     const job = await this.db.get('jobs', jobId) as Record<string, any>
     job.status = 'running'
     job.started_at = nowIso()
     await this.db.put('jobs', job)
     try {
+      const formBody = multipartOpts ? await this.tryBuildVideoMultipartFormData(multipartOpts) : null
       const submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
         method: 'POST',
-        headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(submitBody),
+        headers: formBody
+          ? authHeaders(connection.base_url, apiKey)
+          : authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+        body: formBody || JSON.stringify(submitBody),
         ...(isPresetProxyUrl(connection.base_url) ? { credentials: 'same-origin' as RequestCredentials } : { credentials: 'omit' as RequestCredentials }),
       })
       if (!submitRes.ok) throw await responseError(submitRes)

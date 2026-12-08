@@ -3282,6 +3282,20 @@ function parseFriendlyJobError(rawInput: unknown): ParsedFriendlyError {
       hasExtraRaw: stripped.length > 110,
     }
   }
+  if (low.includes('invalid task protocol request')) {
+    return {
+      title: '多模态素材包解析超时或超出网关单次限制',
+      summary: '上传的多张参考图或视频体积较大导致网关预处理超时，工作台现已自动切换二进制直传，若仍触发请适当压缩参考视频体积后重试。',
+      hasExtraRaw: true,
+    }
+  }
+  if (low.includes('multipart file exceeds') || low.includes('exceeds size limit') || low.includes('total uploaded media size exceeds')) {
+    return {
+      title: '参考素材体积超出网关单文件上限',
+      summary: stripped.slice(0, 115),
+      hasExtraRaw: stripped.length > 115,
+    }
+  }
   if (low.includes('safety') || low.includes('moderation') || low.includes('policy') || low.includes('content_filter') || stripped.includes('敏感') || stripped.includes('拦截')) {
     return {
       title: '触发内容安全策略拦截',
