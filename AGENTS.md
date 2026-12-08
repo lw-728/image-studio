@@ -114,7 +114,10 @@
 ### 4.5 品牌与对外信息
 
 - 标题与顶栏：`aikunAI生图工作台`；Agent 显示名：`aikunAI Agent`
-- 图标：`public/logo.png`（整只吉祥物，用于 Agent 头像/触屏图标）、`public/logo-mark.png`（仅头部，用于顶栏小徽标与 favicon），均为透明底 512 / 256
+- 图标（均为白底圆形，避免方块硬角）：
+  - `public/logo.png` 整只吉祥物，透明底 512，用于触屏图标
+  - `public/logo-mark.png` 整只吉祥物圆形版 256，用于 Agent 头像与消息头像
+  - `public/logo-badge.png` 仅头部圆形版 128，用于顶栏 30px 小徽标与 favicon
 - 已移除版本号、GitHub 图标、设置里的「关于」页
 - 连接备注名不再从网关分组名自动填充（旧逻辑会把 `CodeX Pro` 之类内部代号暴露给客户）
 
