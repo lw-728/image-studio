@@ -95,7 +95,7 @@
                 :value="connectionForm.name"
                 class="ka-input"
                 :disabled="editingConnection?.readonly"
-                placeholder="留空按分组自动命名"
+                placeholder="可选，留空显示为「默认密钥」"
                 @input="$emit('update-form', { name: ($event.target as HTMLInputElement).value })"
               />
             </div>

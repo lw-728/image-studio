@@ -17,7 +17,7 @@
           <span class="ka-dino-badge">
             <img src="/logo.png" alt="image-studio" />
           </span>
-          <span class="ka-brand-title">image-studio</span>
+          <span class="ka-brand-title">aikunAI生图工作台</span>
           <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
         </button>
 
@@ -4632,7 +4632,8 @@ const agentModelSelectOptions = computed(() => buildGroupedModelOptions('chat'))
 // 未配置密钥时，默认选中平台预置的第一个模型，让用户一进来就能看到具体模型
 watch(agentModelSelectOptions, (options) => {
   if (readyConnections.value.length || agentModel.value || !options.length) return
-  agentModel.value = String(options[0].label || '')
+  const preferred = options.find((o) => o.label === 'gpt-6.2-sol') || options[0]
+  agentModel.value = String(preferred.label || '')
 }, { immediate: true })
 
 watch(imageModelSelectOptions, (options) => {
@@ -5438,7 +5439,8 @@ function syncSelectedModels() {
     const presetChat = agentModelSelectOptions.value
     const presetImage = imageModelSelectOptions.value
     const preferredImage = presetImage.find((o) => o.label === 'gpt-image-2.6') || presetImage[0]
-    agentModel.value = presetChat.length ? String(presetChat[0].label || '') : ''
+    const preferredPresetChat = presetChat.find((o) => o.label === 'gpt-6.2-sol') || presetChat[0]
+    agentModel.value = preferredPresetChat ? String(preferredPresetChat.label || '') : ''
     form.model = preferredImage ? String(preferredImage.label || '') : ''
     if (form.model) normalizeModel()
     return
@@ -5495,7 +5497,7 @@ function syncSelectedModels() {
       agentModel.value = exactChat.label
     } else {
       const toolCapable = chatOpts.filter((o) => o.label.toLowerCase() !== 'gpt-6' && !String(getCatalogModel(o.label)?.description || '').includes('不支持工具'))
-      const preferredChatOrder = ['gpt-6-astra', 'gpt-6.2-astra', 'gpt-5.6-sol']
+      const preferredChatOrder = ['gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.2-astra', 'gpt-5.6-sol']
       const pickedChat = preferredChatOrder.map((m) => toolCapable.find((o) => o.label === m)).find(Boolean) || toolCapable[0] || chatOpts[0]
       agentConnectionId.value = pickedChat.groupId || ''
       agentModel.value = pickedChat.label
@@ -5826,9 +5828,6 @@ async function testConnection() {
     testedChatModels.value = Array.from(new Set((result.chat_models || []).map(String).filter(Boolean)))
     testedAllModels.value = Array.from(new Set((result.all_models || result.models || []).map(String).filter(Boolean)))
     testedDetectedGroups.value = Array.from(new Set((result.detected_groups || []).map(String).filter(Boolean)))
-    if (testedDetectedGroups.value.length && (!connectionForm.name || connectionForm.name.includes('默认连接') || connectionForm.name.startsWith('image-studio'))) {
-      connectionForm.name = testedDetectedGroups.value[0]
-    }
     if (testedAllModels.value.length && !testedAllModels.value.includes(connectionForm.default_model)) {
       connectionForm.default_model = testedModels.value[0] || testedVideoModels.value[0] || testedChatModels.value[0] || testedAllModels.value[0]
     }
@@ -5860,23 +5859,8 @@ async function saveConnection() {
       testedDetectedGroups.value = Array.from(new Set((result.detected_groups || []).map(String).filter(Boolean)))
     }
 
-    const autoGroupName = (() => {
-      const base = testedDetectedGroups.value[0]
-      if (!base) return ''
-      const otherNames = new Set(
-        connections.value
-          .filter((c) => c.id !== editingConnectionId.value)
-          .map((c) => String(c.name || '').trim()),
-      )
-      if (!otherNames.has(base)) return base
-      let seq = 2
-      while (otherNames.has(`${base} ${seq}`)) seq += 1
-      return `${base} ${seq}`
-    })()
-
     const personalCount = connections.value.filter((c) => !c.readonly).length
     const finalName = connectionForm.name.trim()
-      || autoGroupName
       || (personalCount ? `密钥 ${personalCount + 1}` : '默认密钥')
     const finalDefaultModel = testedModels.value[0]
       || testedVideoModels.value[0]
