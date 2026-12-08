@@ -25,8 +25,10 @@ export function isProxyableMedia(url: string): boolean {
 export function mediaProxyUrl(url: string): string {
   if (!isProxyableMedia(url)) return url
   const parsed = new URL(url)
-  const query = parsed.search ? `&q=${encodeURIComponent(parsed.search.slice(1))}` : ''
-  return `/media-proxy?h=${encodeURIComponent(parsed.hostname)}&p=${encodeURIComponent(parsed.pathname)}${query}`
+  // 注意：路径必须保留前导的 /（不能用 encodeURIComponent，否则 / 会变成 %2F，代理会判非法）
+  const path = encodeURI(parsed.pathname || '/')
+  const query = parsed.search ? `&q=${encodeURI(parsed.search.slice(1))}` : ''
+  return `/media-proxy?h=${encodeURIComponent(parsed.hostname)}&p=${path}${query}`
 }
 
 /** 需要读取图片字节时用这个地址 */
