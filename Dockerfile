@@ -14,9 +14,10 @@ RUN cd skills/image-studio/web && npm run build
 FROM nginx:1.27-alpine
 COPY --from=builder /build/skills/image-studio/assets/prompt-studio /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-COPY deploy/40-image-studio-presets.sh /docker-entrypoint.d/40-image-studio-presets.sh
+# 说明：deploy/40-image-studio-presets.sh（服务端预置通道）会在启动时重写 default.conf，
+# 与内置的同源媒体代理冲突，本项目未使用该功能，故不安装。需要时再单独接入。
 COPY deploy/50-image-studio-runtime.sh /docker-entrypoint.d/50-image-studio-runtime.sh
-RUN chmod +x /docker-entrypoint.d/40-image-studio-presets.sh /docker-entrypoint.d/50-image-studio-runtime.sh \
+RUN chmod +x /docker-entrypoint.d/50-image-studio-runtime.sh \
  && nginx -t
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
