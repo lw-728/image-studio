@@ -2535,7 +2535,6 @@
       :open="connectionOpen"
       :section="settingsSection"
       :runtime-mode="runtimeMode"
-      :app-version="appVersion"
       :connections="connections"
       :editing-connection-id="editingConnectionId"
       :editing-connection="editingConnection"
@@ -2974,7 +2973,6 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import packageInfo from '../package.json'
 import AgentInspector, { type InspectorEntry } from './components/AgentInspector.vue'
 import CanvasComposerModal from './components/CanvasComposerModal.vue'
 import CustomSelect, { type SelectOption } from './components/CustomSelect.vue'
@@ -3109,7 +3107,7 @@ type ConnectionProfile = {
   is_preset?: boolean
 }
 
-type SettingsTab = 'connections' | 'storage' | 'updates'
+type SettingsTab = 'connections' | 'storage'
 type WorkspaceView = 'agent' | 'create' | 'video' | 'prompts' | 'gallery'
 type ColorTheme = 'light' | 'dark'
 type ReferenceImage = { id: string; file: File; previewUrl: string; name?: string }
@@ -3128,7 +3126,6 @@ const MAX_VIDEO_REF_BYTES = 256 * 1024 * 1024
 const MAX_AUDIO_REF_BYTES = 30 * 1024 * 1024
 const MAX_TOTAL_UPLOAD_BYTES = 480 * 1024 * 1024
 const INPUT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
-const appVersion = packageInfo.version
 const themeStorageKey = 'klong-studio-theme-v2'
 const sidebarStorageKey = 'klong-studio-agent-sidebar-v1'
 const approvalStorageKey = 'klong-studio-agent-approval-v1'

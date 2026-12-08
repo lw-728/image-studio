@@ -241,15 +241,6 @@
             </div>
           </div>
 
-          <!-- TAB 3: ABOUT -->
-          <div v-else key="updates" class="ka-modal-main">
-            <div>
-              <strong style="font-size: 14px">image-studio v{{ appVersion }}</strong>
-              <p style="margin: 4px 0 0; font-size: 12.5px; color: var(--st-text-3)">
-                本仓库为二次开发版本，已移除自动更新。升级请拉取你自己的仓库（git pull）后重新构建。
-              </p>
-            </div>
-          </div>
         </Transition>
       </section>
     </div>
@@ -264,9 +255,8 @@ import { studioConfig } from '../runtimeConfig'
 
 const props = defineProps<{
   open: boolean
-  section: 'connections' | 'storage' | 'updates'
+  section: 'connections' | 'storage'
   runtimeMode: 'local' | 'browser'
-  appVersion: string
   connections: Array<any>
   editingConnectionId: string
   editingConnection: Record<string, any> | null
@@ -284,7 +274,7 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'close'): void
-  (e: 'update:section', v: 'connections' | 'storage' | 'updates'): void
+  (e: 'update:section', v: 'connections' | 'storage'): void
   (e: 'new-connection'): void
   (e: 'select-connection', id: string): void
   (e: 'delete-connection'): void
@@ -305,7 +295,6 @@ defineEmits<{
 const modalTabOptions = computed(() => [
   { value: 'connections', label: '密钥', icon: 'lucide:key-round' },
   { value: 'storage', label: '存储与网络', icon: 'lucide:hard-drive' },
-  { value: 'updates', label: '关于', icon: 'lucide:info' },
 ])
 
 const timeoutOptions = [
