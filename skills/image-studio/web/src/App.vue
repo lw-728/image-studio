@@ -180,7 +180,7 @@
               <div class="ka-agent-column">
                 <!-- Empty State (Vertically Centered) -->
                 <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
-                  <img src="/logo.png" alt="aikunAI Agent" class="ka-hero-avatar" />
+                  <img src="/logo-mark.png" alt="aikunAI Agent" class="ka-hero-avatar" />
                   <h1>{{ agentDisplayName(agentEngine) }}</h1>
                   <p>
                     {{
@@ -212,7 +212,7 @@
                     <!-- Assistant Message (Left-Aligned aikunAI Agent Block) -->
                     <div v-else class="ka-msg-row is-assistant">
                       <div class="ka-agent-avatar">
-                        <img src="/logo.png" alt="aikunAI Agent" />
+                        <img src="/logo-mark.png" alt="aikunAI Agent" />
                       </div>
 
                       <div class="ka-agent-body">
