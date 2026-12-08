@@ -231,6 +231,12 @@
                   @pointerup="onPointerUp"
                   @pointercancel="onPointerUp"
                 ></canvas>
+                <div
+                  v-if="loadErrorText"
+                  style="position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 7px 10px; border-radius: 8px; font-size: 11.5px; line-height: 1.45; background: rgba(0,0,0,.72); color: #fca5a5"
+                >
+                  素材加载失败：{{ loadErrorText }}
+                </div>
               </div>
             </div>
           </div>
@@ -254,7 +260,7 @@
               <Icon icon="lucide:folder-plus" width="13.5" height="13.5" />
               <span>存入当前文件夹</span>
             </button>
-            <button type="button" class="ka-btn sm" :disabled="exporting || isEmptyCanvas" @click="applyToVideoFirstFrame">
+            <button v-if="videoEnabled" type="button" class="ka-btn sm" :disabled="exporting || isEmptyCanvas" @click="applyToVideoFirstFrame">
               <Icon icon="lucide:clapperboard" width="13.5" height="13.5" />
               <span>设为视频首帧</span>
             </button>
@@ -272,6 +278,7 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { mediaProxyUrl } from '../mediaProxy'
+import { videoEnabled } from '../runtimeConfig'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ProjectFolderItem } from './ProjectFolderPopover.vue'
 
@@ -346,6 +353,7 @@ const brushSize = ref(36)
 const assetScope = ref<'current' | 'starred' | 'all'>('current')
 const selectedFolderFilter = ref('all')
 const exporting = ref(false)
+const loadErrorText = ref('')
 
 const layers = ref<CanvasLayer[]>([])
 const selectedLayerId = ref('')
@@ -413,14 +421,34 @@ function setCanvasRatio(ratio: string) {
   })
 }
 
-function loadHtmlImage(url: string): Promise<HTMLImageElement> {
+function loadImageOnce(src: string, useCors: boolean): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
-    if (/^https?:\/\//i.test(url)) img.crossOrigin = 'anonymous'
+    if (useCors) img.crossOrigin = 'anonymous'
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('图片加载失败'))
-    img.src = mediaProxyUrl(url)
+    img.onerror = () => reject(new Error(`图片加载失败: ${src.slice(0, 80)}`))
+    img.src = src
   })
+}
+
+async function loadHtmlImage(url: string): Promise<HTMLImageElement> {
+  const proxied = mediaProxyUrl(url)
+  // 1) 同源代理（最稳，CDN 未开 CORS 时也能读）
+  if (proxied !== url) {
+    try { return await loadImageOnce(proxied, true) } catch {}
+  }
+  // 2) 原地址直连（本地 blob / 已开 CORS 的外链）
+  try { return await loadImageOnce(url, /^https?:\/\//i.test(url)) } catch {}
+  // 3) 最后兜底：先 fetch 成 blob 再读，绕开 img 的跨域限制
+  const res = await fetch(proxied, { credentials: 'omit' })
+  if (!res.ok) throw new Error(`图片读取失败 HTTP ${res.status}`)
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    return await loadImageOnce(objectUrl, false)
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000)
+  }
 }
 
 async function addLayerFromUrl(url: string, name = '素材', fitFull = false) {
@@ -448,8 +476,12 @@ async function addLayerFromUrl(url: string, name = '素材', fitFull = false) {
     })
     selectedLayerId.value = id
     activeTool.value = 'move'
+    loadErrorText.value = ''
     renderStage()
-  } catch {}
+  } catch (error) {
+    console.error('[canvas] 素材加载失败', url, error)
+    loadErrorText.value = String((error as Error)?.message || '素材加载失败')
+  }
 }
 
 function onPickLocalFiles(ev: Event) {
@@ -839,6 +871,7 @@ watch(
     if (!isOpen) return
     layers.value = []
     annotations.value = []
+    loadErrorText.value = ''
     selectedLayerId.value = ''
     activeTool.value = 'move'
     if (props.initialRatio && ratioPresets.some((r) => r.ratio === props.initialRatio)) {
@@ -853,7 +886,11 @@ watch(
         await addLayerFromUrl(init[i].url, init[i].name || `素材 ${i + 1}`, init.length === 1)
       }
     }
+    // 弹层有过渡动画，首帧 canvas 尺寸可能还没就绪，多补几次重绘
     renderStage()
+    requestAnimationFrame(() => renderStage())
+    window.setTimeout(() => renderStage(), 120)
+    window.setTimeout(() => renderStage(), 360)
   },
 )
 </script>
