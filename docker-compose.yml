@@ -1,7 +1,8 @@
 services:
-  klong-studio:
-    image: ghcr.io/yukkcat/klong-studio:latest
-    container_name: klong-studio
+  image-studio:
+    build: .
+    image: image-studio:latest
+    container_name: image-studio
     ports:
       - "127.0.0.1:8765:80"
     restart: unless-stopped

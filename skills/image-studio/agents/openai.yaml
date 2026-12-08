@@ -1,0 +1,4 @@
+interface:
+  display_name: "image-studio"
+  short_description: "启动 image-studio 或一键部署，调用 image-studio API 生成精修图片（含 GIF/SVG/蒙版）与 11 款模型视频"
+  default_prompt: "使用 $image-studio 打开本地 image-studio，或帮我调用 image-studio API 生成图片与视频。"
