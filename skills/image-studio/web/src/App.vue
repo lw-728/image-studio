@@ -184,7 +184,7 @@
                   <p>
                     {{
                       agentEngine === 'api'
-                        ? '支持实时联网检索、网页正文读取、内置词库参考，或一句话直接调用生图与视频模型创作。'
+                        ? heroDesc
                         : `已连接本机 ${agentDisplayName(agentEngine)}，原生支持联网、Skills、MCP 与本地创作联动。`
                     }}
                   </p>
@@ -632,7 +632,7 @@
                               ? '当前：本机 CLI 默认受控模式（点击切换为自动执行并允许在作品目录内直接写入）'
                               : '当前：本机 CLI 自动执行模式（拥有本地脚本执行与作品目录写入权限，点击切回受控模式）')
                           : (agentApprovalMode === 'manual'
-                              ? '当前：调用生图/视频前滑出右侧面板选模型与参数（点击切换自动执行）'
+                              ? '当前：调用模型前滑出右侧面板选模型与参数（点击切换自动执行）'
                               : '当前：免询问直接调用工具（点击切换手动审批）')
                       "
                       @click="toggleAgentApprovalMode"
@@ -3192,6 +3192,11 @@ const rerunningInspectorJob = ref<boolean>(false)
 const thinkExpandedMap = reactive<Record<string, boolean>>({})
 const mobileStudioPane = ref<'controls' | 'stage'>('controls')
 
+const heroDesc = computed(() => (
+  videoEnabled
+    ? '支持实时联网检索、网页正文读取、内置词库参考，或一句话直接调用生图与视频模型创作。'
+    : '支持实时联网检索、网页正文读取、内置词库参考，或一句话直接调用生图模型创作。'
+))
 const headerNavOptions = computed<TabOption<WorkspaceView>[]>(() => [
   { value: 'agent', label: 'Agent', icon: 'lucide:sparkles' },
   { value: 'create', label: '图片', icon: 'lucide:image' },

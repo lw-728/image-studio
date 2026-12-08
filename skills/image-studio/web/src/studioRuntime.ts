@@ -3201,7 +3201,7 @@ class BrowserRuntime implements StudioRuntime {
         name: 'image-studio Agent',
         badge: '云端内置',
         available: true,
-        description: '直连对话模型，支持深度思考、网页读取、词库检索与生图/视频工具调度',
+        description: '直连对话模型，支持深度思考、网页读取、词库检索与创作工具调度',
         ai_setup_prompt: prompts.all,
       },
       {

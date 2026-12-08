@@ -4,7 +4,7 @@
       type="button"
       class="ka-hist-trigger ka-folder-trigger"
       :class="{ open: isOpen }"
-      title="手动切换或新建当前创作项目文件夹（所有新生成的图片与视频将自动归入此文件夹）"
+      title="手动切换或新建当前创作项目文件夹（所有新生成的作品将自动归入此文件夹）"
       @click="toggleOpen"
     >
       <Icon icon="lucide:folder-open" width="13.5" height="13.5" class="ka-hist-trigger-icon" style="color: var(--st-accent, var(--st-text))" />
