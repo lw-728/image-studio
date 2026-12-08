@@ -3364,7 +3364,7 @@ const form = reactive<any>({
   aspect_ratio: '1:1',
   image_size: '1K',
   quality: 'auto',
-  delivery: 'auto',
+  delivery: 'url',
   output_format: 'auto',
   frame_count: '',
   frame_duration_ms: '',

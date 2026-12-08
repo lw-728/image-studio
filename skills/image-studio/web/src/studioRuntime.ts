@@ -3117,6 +3117,8 @@ class BrowserRuntime implements StudioRuntime {
       }
       const imageUrl = httpUrl(item.url)
       if (imageUrl) {
+        // URL 交付：不再下载图片、不做 base64 转换，只记录远端地址，省内存也省 CPU
+        if (delivery === 'url') return { blob: new Blob([]), protocol, remoteUrl: imageUrl }
         try {
           const imageResponse = await fetch(imageUrl, { credentials: 'omit', signal: controller.signal })
           if (!imageResponse.ok) throw await this.generationError(imageResponse)
