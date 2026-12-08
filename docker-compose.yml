@@ -21,4 +21,6 @@ services:
       STUDIO_PRESET_MODELS: "${STUDIO_PRESET_MODELS:-}"
       # 生图单张最长等待秒数，超时自动中断（30-1800）
       STUDIO_IMAGE_TIMEOUT_SECONDS: "${STUDIO_IMAGE_TIMEOUT_SECONDS:-180}"
+      # 平台指定的默认生图模型（用户未手动选择时生效）
+      STUDIO_DEFAULT_IMAGE_MODEL: "${STUDIO_DEFAULT_IMAGE_MODEL:-}"
     restart: unless-stopped

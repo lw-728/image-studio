@@ -19,6 +19,8 @@ export type StudioRuntimeConfig = {
   presetModels?: string[]
   /** 生图单张请求的最长等待秒数，超时自动中断（默认 180） */
   imageTimeoutSeconds?: number
+  /** 平台指定的默认生图模型（用户未手动选择时生效） */
+  defaultImageModel?: string
 }
 
 const truthy = (value: unknown): boolean =>
@@ -37,6 +39,7 @@ export const studioConfig = {
   presetModels: Array.isArray(injected.presetModels)
     ? injected.presetModels.map((m) => String(m || '').trim()).filter(Boolean)
     : [],
+  defaultImageModel: String(injected.defaultImageModel || '').trim(),
   imageTimeoutSeconds: (() => {
     const raw = Number(injected.imageTimeoutSeconds)
     return Number.isFinite(raw) && raw >= 30 && raw <= 1800 ? Math.round(raw) : 180
@@ -55,3 +58,5 @@ export const localCliEnabled = !studioConfig.hideLocalCli
 export const presetModels = studioConfig.presetModels
 /** 生图单张最长等待秒数 */
 export const imageTimeoutSeconds = studioConfig.imageTimeoutSeconds
+/** 平台指定默认生图模型 */
+export const defaultImageModel = studioConfig.defaultImageModel

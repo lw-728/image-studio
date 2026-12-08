@@ -40,6 +40,7 @@ LOCK_BASE="$(as_bool "${STUDIO_LOCK_BASE_URL:-}")"
 BASE_URL="${STUDIO_BASE_URL:-https://api.aikun.chat}"
 PRESET_MODELS="$(as_json_array "${STUDIO_PRESET_MODELS:-}")"
 IMAGE_TIMEOUT="$(as_int "${STUDIO_IMAGE_TIMEOUT_SECONDS:-180}" 180 30 1800)"
+DEFAULT_IMAGE_MODEL="$(printf '%s' "${STUDIO_DEFAULT_IMAGE_MODEL:-}" | tr -d '[:space:]')"
 
 cat > "$OUT_FILE" <<EOF
 /* 由容器启动脚本生成，请勿手改（改动会在容器重启时被覆盖） */
@@ -51,8 +52,9 @@ window.__IMAGE_STUDIO_CONFIG__ = {
   lockBaseUrl: ${LOCK_BASE},
   baseUrl: "${BASE_URL}",
   presetModels: [${PRESET_MODELS}],
-  imageTimeoutSeconds: ${IMAGE_TIMEOUT}
+  imageTimeoutSeconds: ${IMAGE_TIMEOUT},
+  defaultImageModel: "${DEFAULT_IMAGE_MODEL}"
 }
 EOF
 
-echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} hidePrompts=${HIDE_PROMPTS} hideLocalCli=${HIDE_LOCAL_CLI} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL} presetModels=[${PRESET_MODELS}] imageTimeout=${IMAGE_TIMEOUT}s"
+echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} hidePrompts=${HIDE_PROMPTS} hideLocalCli=${HIDE_LOCAL_CLI} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL} presetModels=[${PRESET_MODELS}] imageTimeout=${IMAGE_TIMEOUT}s defaultImageModel=${DEFAULT_IMAGE_MODEL}"

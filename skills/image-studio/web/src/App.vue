@@ -3073,7 +3073,7 @@ import {
   type CostEstimateResult,
   type SitePricingCatalog,
 } from './pricingEstimator'
-import { videoEnabled, promptUnlockEnabled, promptGalleryEnabled, localCliEnabled, presetModels } from './runtimeConfig'
+import { videoEnabled, promptUnlockEnabled, promptGalleryEnabled, localCliEnabled, presetModels, defaultImageModel } from './runtimeConfig'
 import { mediaFetchUrl, mediaProxyUrl } from './mediaProxy'
 
 type ToastTone = 'success' | 'info' | 'warning' | 'error'
@@ -5532,7 +5532,16 @@ function syncSelectedModels() {
   }
 
   const imgOpts = imageModelSelectOptions.value
-  if (imgOpts.length) {
+  let savedImageModel = ''
+  try { savedImageModel = String(localStorage.getItem(IMAGE_MODEL_STORAGE_KEY) || '').trim() } catch {}
+
+  if (defaultImageModel && !savedImageModel) {
+    // 平台指定了默认生图模型：用户没手动选过时，一律用它（不依赖模型列表顺序，列表里没有也照用）
+    const hit = imgOpts.find((o) => o.label === defaultImageModel)
+    form.connection_id = hit?.groupId || form.connection_id
+    form.model = defaultImageModel
+    normalizeModel()
+  } else if (imgOpts.length) {
     const exactHit = form.model && imgOpts.find((o) => (
       (form.connection_id && String(o.value) === encodeScopedModel(form.connection_id, form.model))
       || (!form.connection_id && o.label === form.model)
@@ -5541,11 +5550,8 @@ function syncSelectedModels() {
       form.connection_id = exactHit.groupId || form.connection_id
       form.model = exactHit.label
     } else {
-      // 优先沿用用户上次手动选择的模型（刷新后不跳回默认）
-      let savedModel = ''
-      try { savedModel = String(localStorage.getItem(IMAGE_MODEL_STORAGE_KEY) || '').trim() } catch {}
       const preferredOrder = ['gpt-image-2.6-sunburst', 'gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
-      const picked = (savedModel ? imgOpts.find((o) => o.label === savedModel) : undefined)
+      const picked = (savedImageModel ? imgOpts.find((o) => o.label === savedImageModel) : undefined)
         || preferredOrder.map((m) => imgOpts.find((o) => o.label === m)).find(Boolean)
         || imgOpts[0]
       form.connection_id = picked.groupId || ''
@@ -5553,7 +5559,7 @@ function syncSelectedModels() {
       normalizeModel()
     }
   } else {
-    form.model = ''
+    form.model = savedImageModel || defaultImageModel || ''
   }
 
   const vidOpts = videoModelSelectOptions.value
