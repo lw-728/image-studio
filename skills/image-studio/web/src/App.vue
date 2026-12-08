@@ -1085,18 +1085,6 @@
               </span>
             </button>
 
-            <button
-              v-if="isImageJobRunning"
-              type="button"
-              class="ka-btn"
-              style="margin-top: 8px; width: 100%"
-              :disabled="stoppingImageJob"
-              @click="stopImageJob"
-            >
-              <Icon v-if="stoppingImageJob" icon="lucide:loader-circle" class="spin" width="14" height="14" />
-              <Icon v-else icon="lucide:square" width="13" height="13" />
-              <span>{{ stoppingImageJob ? '正在停止…' : '停止生成' }}</span>
-            </button>
           </aside>
 
           <!-- Right Stage Card -->
@@ -1126,6 +1114,17 @@
               </div>
 
               <div style="display: flex; align-items: center; gap: 8px">
+                <button
+                  v-if="isImageJobRunning"
+                  type="button"
+                  class="ka-btn sm"
+                  :disabled="stoppingImageJob"
+                  title="立即中断本次生图"
+                  @click="stopImageJob"
+                >
+                  <Icon :icon="stoppingImageJob ? 'lucide:loader-circle' : 'lucide:square'" :class="{ spin: stoppingImageJob }" width="12" height="12" />
+                  <span>{{ stoppingImageJob ? '停止中…' : '停止' }}</span>
+                </button>
                 <StageHistoryPopover
                   :items="imageHistoryItems"
                   :active-id="job?.id || ''"
@@ -5036,10 +5035,15 @@ async function installAndConnectCliEngine() {
   }
 }
 
+const IMAGE_MODEL_STORAGE_KEY = 'image-studio:preferred-image-model'
+
 function onPickScopedImageModel(raw: string | number) {
   const { connectionId, model } = decodeScopedModel(raw)
   if (connectionId) form.connection_id = connectionId
   form.model = model
+  if (model) {
+    try { localStorage.setItem(IMAGE_MODEL_STORAGE_KEY, model) } catch {}
+  }
   normalizeModel()
 }
 
@@ -5517,7 +5521,9 @@ function syncSelectedModels() {
     videoForm.model = ''
     const presetChat = agentModelSelectOptions.value
     const presetImage = imageModelSelectOptions.value
-    const preferredImage = presetImage.find((o) => o.label === 'gpt-image-2.6') || presetImage[0]
+    const preferredImage = presetImage.find((o) => o.label === 'gpt-image-2.6-sunburst')
+      || presetImage.find((o) => o.label === 'gpt-image-2.6')
+      || presetImage[0]
     const preferredPresetChat = presetChat.find((o) => o.label === 'gpt-6.2-sol') || presetChat[0]
     agentModel.value = preferredPresetChat ? String(preferredPresetChat.label || '') : ''
     form.model = preferredImage ? String(preferredImage.label || '') : ''
@@ -5535,8 +5541,13 @@ function syncSelectedModels() {
       form.connection_id = exactHit.groupId || form.connection_id
       form.model = exactHit.label
     } else {
-      const preferredOrder = ['gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
-      const picked = preferredOrder.map((m) => imgOpts.find((o) => o.label === m)).find(Boolean) || imgOpts[0]
+      // 优先沿用用户上次手动选择的模型（刷新后不跳回默认）
+      let savedModel = ''
+      try { savedModel = String(localStorage.getItem(IMAGE_MODEL_STORAGE_KEY) || '').trim() } catch {}
+      const preferredOrder = ['gpt-image-2.6-sunburst', 'gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
+      const picked = (savedModel ? imgOpts.find((o) => o.label === savedModel) : undefined)
+        || preferredOrder.map((m) => imgOpts.find((o) => o.label === m)).find(Boolean)
+        || imgOpts[0]
       form.connection_id = picked.groupId || ''
       form.model = picked.label
       normalizeModel()
