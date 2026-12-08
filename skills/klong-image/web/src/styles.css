@@ -4680,7 +4680,20 @@ a {
   height: 28px;
   padding: 0 9px;
   font-size: 12px;
-  max-width: 196px;
+  max-width: 172px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.ka-folder-trigger .ka-hist-trigger-label {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ka-brand-home,
+.ka-ver-pill,
+.ka-github-link {
+  flex-shrink: 0;
 }
 .ka-picker-scope-bar {
   display: inline-flex;

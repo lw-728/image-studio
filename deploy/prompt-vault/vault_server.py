@@ -158,19 +158,23 @@ class PromptVaultEngine:
         self.total_docs = max(1, len(self.items))
 
     def search_top_k(self, query: str, k: int = 3) -> list[dict[str, Any]]:
-        q_toks = tokenize_bilingual(query)
+        q_toks = list(dict.fromkeys(tokenize_bilingual(query)))
         if not q_toks:
             return self.items[:k]
         scores: list[tuple[float, int]] = []
+        k1 = 1.2
         for idx, doc_counter in enumerate(self.doc_tokens):
             score = 0.0
+            matched_distinct = 0
             for qt in q_toks:
                 tf = doc_counter.get(qt, 0)
                 if tf > 0:
+                    matched_distinct += 1
                     idf = math.log(1.0 + (self.total_docs - self.df[qt] + 0.5) / (self.df[qt] + 0.5))
-                    score += (1.0 + math.log(1.0 + tf)) * idf
-            if score > 0:
-                scores.append((score, idx))
+                    score += ((tf * (k1 + 1.0)) / (tf + k1)) * idf
+            if matched_distinct > 0:
+                coverage = matched_distinct / len(q_toks)
+                scores.append((score * (0.65 + 0.75 * coverage), idx))
         scores.sort(key=lambda pair: pair[0], reverse=True)
         if not scores:
             return self.items[:k]
