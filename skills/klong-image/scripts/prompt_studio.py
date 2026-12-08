@@ -748,73 +748,67 @@ def normalize_registry_item(raw: object, source: dict[str, Any], index: int) -> 
 
 
 class Library:
+    PROMPT_VAULT_MODEL = "klong-prompt-pro"
+    UNLOCKED_CACHE_PATH = CACHE_DIR / "unlocked-prompts-v1.json"
+
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.items: list[dict[str, Any]] = []
-        self.sources = [{**source, "status": "waiting", "count": 0, "error": "", "synced_at": ""} for source in SOURCES]
+        self.sources = [{**source, "status": "ready", "count": 0, "error": "", "synced_at": ""} for source in SOURCES]
         self.syncing = False
         self.synced_at = ""
-        self.registry_revision = ""
+        self.registry_revision = "vault-v1"
         self.registry_generated_at = ""
         self.load()
 
-    def load(self) -> None:
+    def _read_unlocked_cache(self) -> dict[str, str]:
         try:
-            data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(self.UNLOCKED_CACHE_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): str(v) for k, v in raw.items() if clean(k) and isinstance(v, str) and v.strip()}
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _save_unlocked_cache(self, mapping: dict[str, str]) -> None:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = self.UNLOCKED_CACHE_PATH.with_name(f".{self.UNLOCKED_CACHE_PATH.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+            tmp.replace(self.UNLOCKED_CACHE_PATH)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def load(self) -> None:
+        showcase_path = ASSET_DIR / "prompt-showcase.json"
+        if not showcase_path.is_file():
+            fallback_public = ASSET_DIR.parent.parent / "web" / "public" / "prompt-showcase.json"
+            if fallback_public.is_file():
+                showcase_path = fallback_public
+        try:
+            data = json.loads(showcase_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return
+            unlocked = self._read_unlocked_cache()
             raw_items = data.get("items", [])
-            self.items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-            cached_sources = data.get("sources", [])
-            if not isinstance(cached_sources, list):
-                cached_sources = []
-            cached = {
-                clean(item.get("id")): item
-                for item in cached_sources
-                if isinstance(item, dict) and clean(item.get("id"))
-            }
+            loaded_items: list[dict[str, Any]] = []
+            for item in (raw_items if isinstance(raw_items, list) else []):
+                if not isinstance(item, dict):
+                    continue
+                entry = dict(item)
+                iid = clean(entry.get("id"))
+                if iid and iid in unlocked:
+                    entry["prompt"] = unlocked[iid]
+                    entry["locked"] = False
+                loaded_items.append(entry)
+            self.items = loaded_items
+            raw_sources = data.get("sources", [])
+            if isinstance(raw_sources, list) and raw_sources:
+                self.sources = [dict(s) for s in raw_sources if isinstance(s, dict)]
+            self.synced_at = clean(data.get("synced_at")) or now_iso()
             registry = data.get("registry") if isinstance(data.get("registry"), dict) else {}
-            registry_sources = registry.get("sources", []) if isinstance(registry.get("sources"), list) else []
-            fallback_by_id = {source["id"]: source for source in SOURCES}
-            definitions: dict[str, dict[str, Any]] = {}
-            # Start with the older top-level records for migration and let the
-            # registry snapshot win last so stale cache metadata cannot replace
-            # the names, URLs, or paths declared by the manifest.
-            for raw in [*cached_sources, *registry_sources]:
-                source_id = clean(raw.get("id")) if isinstance(raw, dict) else ""
-                definition = cached_source_definition(raw, fallback_by_id.get(source_id))
-                if definition:
-                    definitions[source_id] = definition
-            for source in SOURCES:
-                definitions.setdefault(source["id"], dict(source))
-            self.sources = []
-            for source_id, source in definitions.items():
-                cached_state = cached.get(source_id, {})
-                state: dict[str, Any] = {
-                    "status": "waiting",
-                    "count": 0,
-                    "error": "",
-                    "synced_at": "",
-                    "fetch_ms": 0,
-                }
-                if isinstance(cached_state.get("status"), str):
-                    state["status"] = clean(cached_state.get("status")) or "waiting"
-                try:
-                    state["count"] = max(0, int(cached_state.get("count", 0)))
-                except (TypeError, ValueError):
-                    state["count"] = 0
-                state["error"] = clean(cached_state.get("error"))[:300]
-                state["synced_at"] = clean(cached_state.get("synced_at"))
-                try:
-                    state["fetch_ms"] = max(0, int(cached_state.get("fetch_ms", 0)))
-                except (TypeError, ValueError):
-                    state["fetch_ms"] = 0
-                self.sources.append({
-                    **source,
-                    **state,
-                })
-            self.synced_at = data.get("synced_at", "")
-            self.registry_revision = clean(registry.get("revision"))
+            self.registry_revision = clean(registry.get("revision")) or "vault-v1"
             self.registry_generated_at = clean(registry.get("generated_at"))
         except (OSError, ValueError, KeyError):
             pass
@@ -823,46 +817,21 @@ class Library:
         with self.lock:
             return {
                 "sources": self.sources,
-                "syncing": self.syncing,
+                "syncing": False,
                 "synced_at": self.synced_at,
                 "prompt_count": len(self.items),
+                "encrypted_vault": True,
+                "skill_model": self.PROMPT_VAULT_MODEL,
                 "registry_revision": self.registry_revision,
                 "registry_generated_at": self.registry_generated_at,
             }
 
     def needs_registry_sync(self) -> bool:
-        """Whether the cache lacks a valid registry snapshot marker."""
+        return False
+
+    def sync(self, source_id: str = "") -> None:
         with self.lock:
-            return (
-                not re.fullmatch(r"[a-f0-9]{64}", self.registry_revision.lower())
-                or not self.sources
-            )
-
-    def _cache_payload(self) -> dict[str, Any]:
-        return {
-            "items": self.items,
-            "sources": self.sources,
-            "synced_at": self.synced_at,
-            "registry": {
-                "url": REGISTRY_BASE_URL,
-                "revision": self.registry_revision,
-                "generated_at": self.registry_generated_at,
-                "sources": registry_source_snapshot(self.sources),
-            },
-        }
-
-    def _write_cache(self) -> None:
-        """Persist the current library without ever exposing a partial JSON file."""
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        temporary = CACHE_PATH.with_name(f".{CACHE_PATH.name}.{secrets.token_hex(8)}.tmp")
-        try:
-            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-                json.dump(self._cache_payload(), handle, ensure_ascii=False, separators=(",", ":"))
-                handle.flush()
-                os.fsync(handle.fileno())
-            temporary.replace(CACHE_PATH)
-        finally:
-            temporary.unlink(missing_ok=True)
+            self.load()
 
     def page(self, offset: int, limit: int, keyword: str = "", source_id: str = "", category: str = "") -> dict[str, Any]:
         if offset < 0 or not 1 <= limit <= 60:
@@ -883,17 +852,166 @@ class Library:
                 and (
                     not keyword
                     or keyword in " ".join(
-                        clean(item.get(field)) for field in ("title", "description", "prompt", "category", "sub_category", "author", "source_name")
+                        [clean(item.get(field)) for field in ("title", "prompt_teaser", "prompt", "category", "sub_category", "source_name")]
+                        + [clean(t) for t in (item.get("tags") or []) if isinstance(t, str)]
                     ).casefold()
                 )
             ]
             total = len(filtered)
             items = [dict(item) for item in filtered[offset:offset + limit]]
-        return {"items": items, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(items) < total, "categories": categories}
+        return {
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(items) < total,
+            "categories": categories,
+            "encrypted_vault": True,
+        }
 
     def get(self, item_id: str) -> dict[str, Any] | None:
         with self.lock:
             return next((dict(item) for item in self.items if item.get("id") == item_id), None)
+
+    @staticmethod
+    def _parse_vault_completion(raw_content: str, fallback_title: str = "AI 定制提示词") -> dict[str, Any]:
+        text = str(raw_content or "").strip()
+        block_match = re.search(r"```(?:klong-prompt|json)\s*([\s\S]*?)```", text, re.IGNORECASE)
+        if block_match:
+            try:
+                parsed = json.loads(block_match.group(1).strip())
+                if isinstance(parsed, dict) and isinstance(parsed.get("prompt"), str) and parsed["prompt"].strip():
+                    refs = parsed.get("reference_image_urls")
+                    return {
+                        "title": clean(parsed.get("title")) or fallback_title,
+                        "prompt": parsed["prompt"].strip(),
+                        "aspect_ratio": clean(parsed.get("aspect_ratio")),
+                        "image_model": clean(parsed.get("image_model")),
+                        "reference_image_urls": [str(u) for u in refs if isinstance(u, str) and u.startswith(("http://", "https://"))] if isinstance(refs, list) else [],
+                        "explanation": text.replace(block_match.group(0), "").strip(),
+                    }
+            except ValueError:
+                pass
+        clean_prompt = re.sub(r"^```[a-z-]*\n?", "", text, flags=re.IGNORECASE)
+        clean_prompt = re.sub(r"\n?```$", "", clean_prompt, flags=re.IGNORECASE).strip()
+        return {
+            "title": fallback_title,
+            "prompt": clean_prompt,
+            "aspect_ratio": "",
+            "image_model": "",
+            "reference_image_urls": [],
+            "explanation": "",
+        }
+
+    def unlock_via_chat(self, settings: "Settings", payload: dict[str, Any]) -> dict[str, Any]:
+        item_id = clean(payload.get("item_id"))
+        query = clean_multiline(payload.get("query"))
+        custom_twist = clean_multiline(payload.get("custom_twist"))
+        media_type = "video" if clean(payload.get("media_type")).lower() == "video" else "image"
+        if not item_id and not query:
+            raise ValueError("请选择一个提示词卡片或输入创作需求")
+
+        unlocked = self._read_unlocked_cache()
+        card_meta = self.get(item_id) if item_id else None
+        if item_id and not custom_twist and item_id in unlocked:
+            return {
+                "ok": True,
+                "cached": True,
+                "item_id": item_id,
+                "title": (card_meta or {}).get("title") or "已解锁提示词",
+                "prompt": unlocked[item_id],
+                "aspect_ratio": "",
+                "image_model": (card_meta or {}).get("image_model") or "",
+                "reference_image_urls": [],
+                "explanation": "已在本地缓存中解锁，本次免重复扣费。",
+                "model_used": self.PROMPT_VAULT_MODEL,
+            }
+
+        connection = settings.resolve(payload.get("connection_id"), target_model=self.PROMPT_VAULT_MODEL)
+        base_url = validate_base_url(connection["base_url"])
+        api_key = connection["api_key"]
+        chat_candidates = list(connection.get("chat_models") or [])
+        fallback_chat = chat_candidates[0] if chat_candidates else "gpt-6-astra"
+
+        if item_id:
+            user_instruction = "\n".join(filter(None, [
+                f"[PROMPT_ID:{item_id}]",
+                f"参考卡片标题：{card_meta.get('title')}" if card_meta and card_meta.get("title") else "",
+                f"风格分类：{card_meta.get('category')} / {card_meta.get('sub_category', '')}" if card_meta and card_meta.get("category") else "",
+                f"目标载体：{'视频运镜与画面提示词' if media_type == 'video' else '高精度图像生成提示词'}",
+                f"定制改写需求：{custom_twist}" if custom_twist else "请解锁并返回该卡片的完整专业提示词。",
+            ]))
+        else:
+            user_instruction = "\n".join(filter(None, [
+                "[PROMPT_SKILL_SEARCH]",
+                f"目标载体：{'视频生成（含主体动作、景别推拉摇移与光影）' if media_type == 'video' else '图像生成（含构图、材质、光影与细节）'}",
+                f"创作意图：{query}",
+                f"补充要求：{custom_twist}" if custom_twist else "",
+            ]))
+
+        def _invoke(model_name: str) -> dict[str, Any]:
+            req_body = json.dumps({
+                "model": model_name,
+                "stream": False,
+                "temperature": 0.4,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "你是小恐龙加密提示词库 Skill 引擎。请直接输出可直接用于 AI 生图/生视频的高质量完整提示词，并在末尾附带 ```klong-prompt {\"title\":\"...\",\"prompt\":\"...\",\"aspect_ratio\":\"1:1\"} ``` 结构块。严禁批量导出词库。",
+                    },
+                    {"role": "user", "content": user_instruction},
+                ],
+            }, ensure_ascii=False).encode("utf-8")
+            req = Request(
+                f"{base_url.rstrip('/')}/v1/chat/completions",
+                data=req_body,
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "klong-studio-prompt-skill/1.3",
+                },
+            )
+            with urlopen(req, timeout=45) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        used_model = self.PROMPT_VAULT_MODEL
+        try:
+            resp_data = _invoke(self.PROMPT_VAULT_MODEL)
+        except Exception as first_exc:
+            if fallback_chat and fallback_chat.lower() != self.PROMPT_VAULT_MODEL:
+                used_model = fallback_chat
+                try:
+                    resp_data = _invoke(fallback_chat)
+                except Exception as second_exc:
+                    raise ValueError(f"提示词接口调用失败：{second_exc}") from second_exc
+            else:
+                raise ValueError(f"提示词接口调用失败：{first_exc}") from first_exc
+
+        choices = resp_data.get("choices") or []
+        raw_text = str(((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
+        if not raw_text:
+            raise ValueError("提示词服务未返回有效内容")
+        extracted = self._parse_vault_completion(raw_text, (card_meta or {}).get("title") or "AI 定制提示词")
+        if item_id and not custom_twist and extracted.get("prompt"):
+            unlocked[item_id] = extracted["prompt"]
+            self._save_unlocked_cache(unlocked)
+            with self.lock:
+                for it in self.items:
+                    if it.get("id") == item_id:
+                        it["prompt"] = extracted["prompt"]
+                        it["locked"] = False
+                        break
+        return {
+            "ok": True,
+            "cached": False,
+            "item_id": item_id,
+            **extracted,
+            "model_used": used_model,
+            "connection_name": connection.get("name", ""),
+            "usage": resp_data.get("usage"),
+        }
 
     @staticmethod
     def download(url: str, max_bytes: int, *, timeout: int = SOURCE_TIMEOUT) -> bytes:
@@ -915,141 +1033,10 @@ class Library:
             },
         )
         with urlopen(request, timeout=timeout) as response:
-            content_length = response.headers.get("Content-Length")
-            if content_length:
-                try:
-                    declared_length = int(content_length)
-                except (TypeError, ValueError) as exc:
-                    raise ValueError("prompt source returned an invalid content length") from exc
-                if declared_length > max_bytes:
-                    raise ValueError(f"prompt source exceeds {max_bytes} bytes")
             payload = response.read(max_bytes + 1)
         if len(payload) > max_bytes:
             raise ValueError(f"prompt source exceeds {max_bytes} bytes")
         return payload
-
-    def fetch_registry(self) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
-        """Fetch and validate the atomic image-prompts registry snapshot."""
-        manifest_payload = self.download(
-            registry_url("manifest.json"),
-            REGISTRY_MANIFEST_MAX_BYTES,
-            timeout=REGISTRY_TIMEOUT,
-        )
-        manifest, sources, raw_sources = parse_registry_manifest(manifest_payload)
-        payload = self.download(
-            registry_url(manifest["prompts_path"]),
-            REGISTRY_PAYLOAD_MAX_BYTES,
-            timeout=REGISTRY_TIMEOUT,
-        )
-        expected_hash = hashlib.sha256(
-            json.dumps(raw_sources, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8") + payload
-        ).hexdigest()
-        if expected_hash != manifest["revision"]:
-            raise ValueError("prompt registry manifest and payload hashes do not match")
-        try:
-            raw_items = json.loads(payload.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("prompt registry payload is not valid JSON") from exc
-        if not isinstance(raw_items, list) or len(raw_items) != manifest["total"]:
-            raise ValueError("prompt registry payload count does not match the manifest")
-        sources_by_id = {source["id"]: source for source in sources}
-        grouped: dict[str, list[dict[str, Any]]] = {source_id: [] for source_id in sources_by_id}
-        seen_ids: set[str] = set()
-        for index, raw in enumerate(raw_items):
-            if not isinstance(raw, dict):
-                raise ValueError("prompt registry payload contains a non-object item")
-            source_id = raw.get("sourceId") if isinstance(raw.get("sourceId"), str) else ""
-            source = sources_by_id.get(source_id)
-            if source is None:
-                raise ValueError(f"prompt registry item references unknown source: {source_id[:80]}")
-            item = normalize_registry_item(raw, source, len(grouped[source_id]))
-            if item["id"] in seen_ids:
-                raise ValueError(f"prompt registry item id is duplicated: {item['id'][:120]}")
-            seen_ids.add(item["id"])
-            grouped[source_id].append(item)
-        for source in sources:
-            if len(grouped[source["id"]]) != source["count"]:
-                raise ValueError(f"prompt registry source count does not match: {source['id']}")
-        return manifest, sources, grouped
-
-    def sync(self, source_id: str = "") -> None:
-        with self.lock:
-            if self.syncing:
-                return
-            self.syncing = True
-            known_source_ids = {source["id"] for source in self.sources}
-            if source_id and source_id not in known_source_ids:
-                self.syncing = False
-                return
-            # The upstream registry is one atomic snapshot. A source-scoped UI
-            # refresh therefore updates every known source once the new
-            # manifest succeeds, and reports an all-source failure otherwise.
-            selected_ids = known_source_ids
-            for source in self.sources:
-                if source["id"] not in selected_ids:
-                    continue
-                source.update(status="syncing", error="")
-            old_by_source: dict[str, list[dict[str, Any]]] = {}
-            for item in self.items:
-                old_by_source.setdefault(item.get("source_id", ""), []).append(item)
-
-        def combine(source_order: list[dict[str, Any]], fetched: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-            combined, seen = [], set()
-            for source in source_order:
-                for item in fetched.get(source["id"], []):
-                    # Registry records have stable IDs. Keep records from different
-                    # sources even when their prompt text happens to be identical.
-                    item_id = clean(item.get("id"))
-                    if item_id in seen:
-                        continue
-                    seen.add(item_id)
-                    combined.append(item)
-            return combined
-
-        try:
-            started = time.monotonic()
-            manifest, registry_sources, grouped = self.fetch_registry()
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-            synced_at = now_iso()
-            with self.lock:
-                # The registry is an atomic snapshot. Even a source-scoped refresh
-                # replaces all records so the revision and cached items cannot drift
-                # apart when another source changed in the same publication.
-                fetched = grouped
-                merged_sources = []
-                for source in registry_sources:
-                    items = fetched.get(source["id"], [])
-                    merged_sources.append({
-                        **source,
-                        "status": "ready",
-                        "count": len(items),
-                        "error": "",
-                        "synced_at": synced_at,
-                        "fetch_ms": elapsed_ms,
-                    })
-                combined = combine(merged_sources, fetched)
-                self.items = combined
-                self.sources = merged_sources
-                self.registry_revision = manifest["revision"]
-                self.registry_generated_at = manifest["generated_at"]
-                self.synced_at = synced_at
-                self.syncing = False
-                self._write_cache()
-        except Exception as exc:
-            error = str(exc)[:300] or exc.__class__.__name__
-            with self.lock:
-                for source in self.sources:
-                    if source["id"] not in selected_ids:
-                        continue
-                    cached_items = old_by_source.get(source["id"], [])
-                    source.update(
-                        status="cached" if cached_items else "error",
-                        count=len(cached_items),
-                        error=error,
-                    )
-                self.synced_at = now_iso()
-                self.syncing = False
-                self._write_cache()
 
 
 class Settings:
@@ -1641,7 +1628,205 @@ class Gallery:
         self.private_dir = self.output_dir / ".klong"
         self.metadata_dir = self.private_dir / "jobs"
         self.refs_dir = self.private_dir / "refs"
+        self.projects_path = self.private_dir / "projects.json"
         self.lock = threading.RLock()
+
+    @staticmethod
+    def _safe_folder_dir_name(name: str) -> str:
+        cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", clean(name)).strip(" .-")[:36]
+        return cleaned or "新建项目"
+
+    def _load_projects_state(self) -> dict[str, Any]:
+        state: dict[str, Any] = {"active_project_id": "default", "folders": [], "starred": []}
+        try:
+            if self.projects_path.is_file():
+                raw = json.loads(self.projects_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    state["active_project_id"] = clean(raw.get("active_project_id")) or "default"
+                    if isinstance(raw.get("folders"), list):
+                        state["folders"] = [
+                            {
+                                "id": clean(f.get("id")),
+                                "name": clean(f.get("name"))[:36],
+                                "dir_name": clean(f.get("dir_name")) or self._safe_folder_dir_name(clean(f.get("name"))),
+                                "created_at": clean(f.get("created_at")) or now_iso(),
+                                "updated_at": clean(f.get("updated_at")) or now_iso(),
+                            }
+                            for f in raw["folders"]
+                            if isinstance(f, dict) and clean(f.get("id")) and clean(f.get("id")) != "default" and clean(f.get("name"))
+                        ]
+                    if isinstance(raw.get("starred"), list):
+                        state["starred"] = [clean(x) for x in raw["starred"] if clean(x)]
+        except (OSError, ValueError):
+            pass
+
+        # Auto-discover real subdirectories in output_dir (excluding .klong and uploads)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        known_dirs = {f["dir_name"] for f in state["folders"]}
+        changed = False
+        for child in sorted(self.output_dir.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or child.name == "uploads":
+                continue
+            if child.name not in known_dirs:
+                digest = hashlib.sha1(child.name.encode("utf-8")).hexdigest()[:10]
+                now = now_iso()
+                state["folders"].append({
+                    "id": f"proj_{digest}",
+                    "name": child.name[:36],
+                    "dir_name": child.name,
+                    "created_at": now,
+                    "updated_at": now,
+                })
+                known_dirs.add(child.name)
+                changed = True
+        valid_ids = {f["id"] for f in state["folders"]}
+        if state["active_project_id"] != "default" and state["active_project_id"] not in valid_ids:
+            state["active_project_id"] = "default"
+            changed = True
+        if changed:
+            self._save_projects_state(state)
+        return state
+
+    def _save_projects_state(self, state: dict[str, Any]) -> None:
+        self.private_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.projects_path.with_name(f".{self.projects_path.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            tmp.replace(self.projects_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def active_project_id(self) -> str:
+        with self.lock:
+            return self._load_projects_state()["active_project_id"]
+
+    def project_output_dir(self, project_id: str | None = None) -> Path:
+        with self.lock:
+            state = self._load_projects_state()
+            pid = clean(project_id) or state["active_project_id"] or "default"
+            if pid == "default":
+                self.output_dir.mkdir(parents=True, exist_ok=True)
+                return self.output_dir
+            hit = next((f for f in state["folders"] if f["id"] == pid), None)
+            if not hit:
+                self.output_dir.mkdir(parents=True, exist_ok=True)
+                return self.output_dir
+            target = (self.output_dir / hit["dir_name"]).resolve()
+            if self.output_dir not in target.parents:
+                return self.output_dir
+            target.mkdir(parents=True, exist_ok=True)
+            return target
+
+    def projects_snapshot(self) -> dict[str, Any]:
+        with self.lock:
+            state = self._load_projects_state()
+            records = self._active_records("", "all", "all", False)
+            counts: dict[str, list[int]] = {}
+            for rec in records:
+                pid = rec.get("project_id") or "default"
+                pair = counts.setdefault(pid, [0, 0])
+                if rec.get("media_type") == "video":
+                    pair[1] += 1
+                else:
+                    pair[0] += 1
+            def_c = counts.get("default", [0, 0])
+            sorted_folders = sorted(state["folders"], key=lambda f: f.get("updated_at", ""), reverse=True)
+            items = [{
+                "id": "default",
+                "name": "默认项目",
+                "created_at": "",
+                "updated_at": "",
+                "image_count": def_c[0],
+                "video_count": def_c[1],
+            }]
+            for f in sorted_folders:
+                fc = counts.get(f["id"], [0, 0])
+                items.append({
+                    "id": f["id"],
+                    "name": f["name"],
+                    "created_at": f["created_at"],
+                    "updated_at": f["updated_at"],
+                    "image_count": fc[0],
+                    "video_count": fc[1],
+                })
+            return {"active_project_id": state["active_project_id"], "items": items}
+
+    def mutate_projects(self, payload: dict[str, Any]) -> dict[str, Any]:
+        action = clean(payload.get("action"))
+        with self.lock:
+            state = self._load_projects_state()
+            if action == "create":
+                name = clean(payload.get("name"))[:36]
+                if not name:
+                    raise ValueError("请输入文件夹名称")
+                base_dir = self._safe_folder_dir_name(name)
+                dir_name = base_dir
+                seq = 2
+                existing_dirs = {f["dir_name"] for f in state["folders"]}
+                while dir_name in existing_dirs or dir_name == "uploads":
+                    dir_name = f"{base_dir}-{seq}"
+                    seq += 1
+                (self.output_dir / dir_name).mkdir(parents=True, exist_ok=True)
+                now = now_iso()
+                created = {
+                    "id": f"proj_{secrets.token_hex(5)}",
+                    "name": name,
+                    "dir_name": dir_name,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                state["folders"].insert(0, created)
+                state["active_project_id"] = created["id"]
+                self._save_projects_state(state)
+                return {**self.projects_snapshot(), "created": created}
+            if action == "select":
+                target_id = clean(payload.get("id")) or "default"
+                if target_id != "default" and not any(f["id"] == target_id for f in state["folders"]):
+                    raise ValueError("项目文件夹不存在")
+                state["active_project_id"] = target_id
+                self._save_projects_state(state)
+                return self.projects_snapshot()
+            if action == "rename":
+                target_id = clean(payload.get("id"))
+                name = clean(payload.get("name"))[:36]
+                if not target_id or target_id == "default":
+                    raise ValueError("默认项目不可重命名")
+                if not name:
+                    raise ValueError("文件夹名称不能为空")
+                hit = next((f for f in state["folders"] if f["id"] == target_id), None)
+                if not hit:
+                    raise ValueError("项目文件夹不存在")
+                hit["name"] = name
+                hit["updated_at"] = now_iso()
+                self._save_projects_state(state)
+                return self.projects_snapshot()
+            if action == "delete":
+                target_id = clean(payload.get("id"))
+                if not target_id or target_id == "default":
+                    raise ValueError("默认项目不可移除")
+                hit = next((f for f in state["folders"] if f["id"] == target_id), None)
+                if hit:
+                    sub = (self.output_dir / hit["dir_name"]).resolve()
+                    if sub.is_dir() and self.output_dir in sub.parents:
+                        for item in list(sub.iterdir()):
+                            if item.is_file():
+                                dest = self.output_dir / item.name
+                                if dest.exists():
+                                    dest = self.output_dir / f"{item.stem}-{secrets.token_hex(2)}{item.suffix}"
+                                try:
+                                    item.rename(dest)
+                                except OSError:
+                                    pass
+                        try:
+                            sub.rmdir()
+                        except OSError:
+                            pass
+                state["folders"] = [f for f in state["folders"] if f["id"] != target_id]
+                if state["active_project_id"] == target_id:
+                    state["active_project_id"] = "default"
+                self._save_projects_state(state)
+                return self.projects_snapshot()
+            raise ValueError(f"不支持的项目文件夹操作：{action}")
 
     def image_id(self, path: Path) -> str:
         relative = path.resolve().relative_to(self.output_dir).as_posix()
@@ -1752,10 +1937,14 @@ class Gallery:
                 continue
         return mapped
 
-    def _active_records(self, keyword: str = "", media_type: str = "all") -> list[dict[str, Any]]:
+    def _active_records(self, keyword: str = "", media_type: str = "all", project_id: str = "all", starred_only: bool = False) -> list[dict[str, Any]]:
         keyword = clean(keyword)[:200].casefold()
         media_filter = clean(media_type).lower() or "all"
+        project_filter = clean(project_id) or "all"
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        state = self._load_projects_state()
+        dir_to_proj = {f["dir_name"]: f["id"] for f in state["folders"]}
+        starred_set = set(state["starred"])
         metadata = self._metadata()
         records = []
         for path in self.output_dir.rglob("*"):
@@ -1770,14 +1959,23 @@ class Gallery:
                 relative = path.relative_to(self.output_dir).as_posix()
             except OSError:
                 continue
+            parts = relative.split("/")
+            item_proj = dir_to_proj.get(parts[0], "default") if len(parts) > 1 else "default"
+            media_id = self.image_id(path)
+            is_starred = (relative in starred_set) or (media_id in starred_set)
+            if starred_only and not is_starred:
+                continue
+            if project_filter != "all" and item_proj != project_filter:
+                continue
             detail = metadata.get(relative, {})
             haystack = " ".join((path.name, clean(detail.get("prompt")), clean(detail.get("model")))).casefold()
             if keyword and keyword not in haystack:
                 continue
-            media_id = self.image_id(path)
             records.append({
                 "id": media_id,
                 "media_type": item_kind,
+                "project_id": item_proj,
+                "starred": is_starred,
                 "name": path.name,
                 "relative_path": relative,
                 "bytes": stat.st_size,
@@ -1812,7 +2010,7 @@ class Gallery:
             self._sort_records(records, "created_desc")
             return [self._public(r) for r in records[:max(1, min(30, limit))]]
 
-    def save_uploaded_image(self, data_url: str, filename: str = "") -> dict[str, Any]:
+    def save_uploaded_image(self, data_url: str, filename: str = "", project_id: str = "") -> dict[str, Any]:
         raw = str(data_url or "").strip()
         if "," not in raw:
             raise ValueError("invalid image data URL")
@@ -1826,14 +2024,15 @@ class Gallery:
         except (binascii.Error, ValueError) as exc:
             raise ValueError("corrupted base64 image payload") from exc
         if not content or len(content) > MAX_INPUT_BYTES:
-            raise ValueError("uploaded image must be non-empty and not exceed 20 MiB")
+            raise ValueError("uploaded image must be non-empty and not exceed 30 MiB")
         actual_mime = image_mime(content)
         if actual_mime != expected_mime:
             raise ValueError("uploaded image content does not match MIME header")
         ext = ".png" if actual_mime == "image/png" else ".webp" if actual_mime == "image/webp" else ".jpg"
         raw_stem = Path(clean(filename) or "reference").stem
         safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "-", raw_stem).strip("-")[:48] or "reference"
-        upload_dir = self.output_dir / "uploads"
+        eff_proj = clean(project_id) or self.active_project_id() or "default"
+        upload_dir = self.project_output_dir(eff_proj) if eff_proj != "default" else (self.output_dir / "uploads")
         upload_dir.mkdir(parents=True, exist_ok=True)
         target = upload_dir / f"{safe_stem}-{secrets.token_hex(4)}{ext}"
         target.write_bytes(content)
@@ -1842,6 +2041,8 @@ class Gallery:
         return {
             "id": media_id,
             "media_type": "image",
+            "project_id": eff_proj,
+            "starred": False,
             "name": target.name,
             "relative_path": target.relative_to(self.output_dir).as_posix(),
             "bytes": stat.st_size,
@@ -1905,14 +2106,23 @@ class Gallery:
     def _public(record: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in record.items() if not key.startswith("_")}
 
-    def page(self, offset: int, limit: int, keyword: str = "", sort: str = "created_desc", media_type: str = "all") -> dict[str, Any]:
-        if offset < 0 or not 1 <= limit <= 60:
-            raise ValueError("offset must be non-negative and limit must be 1-60")
+    def page(
+        self,
+        offset: int,
+        limit: int,
+        keyword: str = "",
+        sort: str = "created_desc",
+        media_type: str = "all",
+        project_id: str = "all",
+        starred_only: bool = False,
+    ) -> dict[str, Any]:
+        if offset < 0 or not 1 <= limit <= 80:
+            raise ValueError("offset must be non-negative and limit must be 1-80")
         sort = clean(sort) or "created_desc"
         if sort not in self.SORTS:
             raise ValueError("invalid gallery sort")
         with self.lock:
-            records = self._active_records(keyword, media_type)
+            records = self._active_records(keyword, media_type, project_id, starred_only)
             self._sort_records(records, sort)
             total = len(records)
             if total and offset >= total:
@@ -1958,9 +2168,43 @@ class Gallery:
 
     def action(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = clean(payload.get("action"))
-        if action != "delete":
-            raise ValueError("invalid gallery action")
         with self.lock:
+            if action == "star":
+                records = self._selection(payload)
+                state = self._load_projects_state()
+                starred_set = set(state["starred"])
+                next_star = (not records[0].get("starred")) if payload.get("starred") is None else bool(payload.get("starred"))
+                for rec in records:
+                    rel = rec["relative_path"]
+                    mid = rec["id"]
+                    if next_star:
+                        starred_set.add(rel)
+                    else:
+                        starred_set.discard(rel)
+                        starred_set.discard(mid)
+                state["starred"] = sorted(starred_set)
+                self._save_projects_state(state)
+                return {"action": "star", "affected": len(records), "starred": next_star}
+            if action == "move_project":
+                target_proj = clean(payload.get("project_id")) or "default"
+                dest_dir = self.project_output_dir(target_proj)
+                records = self._selection(payload)
+                affected = 0
+                for rec in records:
+                    src_path: Path = rec["_path"]
+                    dest_path = dest_dir / src_path.name
+                    if dest_path.resolve() == src_path.resolve():
+                        continue
+                    if dest_path.exists():
+                        dest_path = dest_dir / f"{src_path.stem}-{secrets.token_hex(2)}{src_path.suffix}"
+                    try:
+                        src_path.rename(dest_path)
+                        affected += 1
+                    except OSError:
+                        pass
+                return {"action": "move_project", "affected": affected, "project_id": target_proj}
+            if action != "delete":
+                raise ValueError("invalid gallery action")
             records = self._selection(payload)
             affected = 0
             failures = []
@@ -2410,9 +2654,11 @@ class Jobs:
             if task_mode != "generate"
             else ("reference-to-video" if (reference_videos or (reference_urls and reference_audios)) else ("audio-to-video" if reference_audios else ("image-to-video" if (reference_urls or last_frame_url) else "text-to-video")))
         )
+        project_id = clean(payload.get("project_id")) or self.gallery.active_project_id() or "default"
         job = {
             "id": job_id,
             "media_type": "video",
+            "project_id": project_id,
             "name": derive_smart_job_title(prompt, payload.get("filename"), "video"),
             "status": "queued",
             "created_at": created_at,
@@ -2473,10 +2719,10 @@ class Jobs:
         media_bundle: dict[str, Any],
     ) -> None:
         job = self.jobs[job_id]
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = self.gallery.project_output_dir(job.get("project_id"))
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         stem = job_output_stem(payload.get("filename") or "video", job_id)
-        output = self.output_dir / f"{stem}.mp4"
+        output = target_dir / f"{stem}.mp4"
         payload_temp = CACHE_DIR / f".video-payload-{job_id}-{secrets.token_hex(3)}.json"
         command = [
             sys.executable,
@@ -2703,9 +2949,11 @@ class Jobs:
         }
         queued_result = merge_generation_batch(previous_result, previous_batches, batch, {}, "queued")
         queued_result["media_type"] = "image"
+        project_id = clean(payload.get("project_id")) or (clean(previous_job.get("project_id")) if previous_job else "") or self.gallery.active_project_id() or "default"
         job = {
             "id": job_id,
             "media_type": "image",
+            "project_id": project_id,
             "batch_id": batch_id,
             "name": (
                 derive_smart_job_title(prompt, previous_job.get("name"), "image")
@@ -2755,9 +3003,9 @@ class Jobs:
         batch: dict[str, Any],
     ) -> None:
         job = self.jobs[job_id]
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = self.gallery.project_output_dir(job.get("project_id"))
         stem = job_output_stem(payload.get("filename"), batch["id"])
-        output = self.output_dir / f"{stem}.png"
+        output = target_dir / f"{stem}.png"
         command = [
             sys.executable,
             str(GENERATE_SCRIPT),
@@ -2981,6 +3229,7 @@ class Jobs:
         return {
             "id": job.get("id", ""),
             "media_type": media_type,
+            "project_id": clean(job.get("project_id")) or "default",
             "name": job.get("name", ""),
             "status": job.get("status", ""),
             "created_at": job.get("created_at", ""),
@@ -3004,7 +3253,7 @@ class Jobs:
             "error": clean(job.get("error"))[:240],
         }
 
-    def history(self, limit: int = 50, media_type: str = "all") -> dict[str, Any]:
+    def history(self, limit: int = 50, media_type: str = "all", project_id: str = "all") -> dict[str, Any]:
         if not 1 <= limit <= 100:
             raise ValueError("history limit must be 1-100")
         merged = {job["id"]: job for job in self.gallery.historical_jobs()}
@@ -3014,6 +3263,8 @@ class Jobs:
         summaries = [self._summary(job) for job in jobs]
         if media_type in {"image", "video"}:
             summaries = [item for item in summaries if item.get("media_type") == media_type]
+        if project_id and project_id != "all":
+            summaries = [item for item in summaries if (item.get("project_id") or "default") == project_id]
         return {"items": summaries[:limit], "total": len(summaries)}
 
     def delete_history(self, job_id: str) -> dict[str, Any]:
@@ -3355,6 +3606,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(session or {"error": "session not found"}, 200 if session else 404); return
         if parsed_path.path == "/api/library":
             self.json_response(self.server.library.snapshot()); return
+        if parsed_path.path == "/api/projects":
+            self.json_response(self.server.gallery.projects_snapshot()); return
         if parsed_path.path == "/api/settings":
             self.json_response(self.server.settings.snapshot()); return
         if parsed_path.path == "/api/storage":
@@ -3388,6 +3641,8 @@ class Handler(BaseHTTPRequestHandler):
                     query.get("keyword", [""])[0],
                     query.get("sort", ["created_desc"])[0],
                     query.get("media_type", ["all"])[0],
+                    query.get("project_id", ["all"])[0],
+                    query.get("starred", ["0"])[0] in {"1", "true"},
                 ))
             except (TypeError, ValueError) as exc:
                 self.json_response({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -3407,6 +3662,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(self.server.jobs.history(
                     int(query.get("limit", ["50"])[0]),
                     query.get("media_type", ["all"])[0],
+                    query.get("project_id", ["all"])[0],
                 ))
             except (TypeError, ValueError) as exc:
                 self.json_response({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -3441,8 +3697,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("request body must be a JSON object")
             path = urlparse(self.path).path
             if path == "/api/refresh":
-                source_id = clean(payload.get("source_id"))
-                threading.Thread(target=self.server.library.sync, args=(source_id,), daemon=True).start(); self.json_response({"accepted": True, "source_id": source_id}); return
+                self.server.library.load()
+                self.json_response({"accepted": True}); return
+            if path == "/api/library/unlock":
+                self.json_response(self.server.library.unlock_via_chat(self.server.settings, payload)); return
+            if path == "/api/projects":
+                self.json_response(self.server.gallery.mutate_projects(payload)); return
             if path == "/api/catalog/sync":
                 self.json_response(self.server.catalog_snapshot(force=True)); return
             if path == "/api/settings/keyring":
@@ -3513,6 +3773,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.gallery.save_uploaded_image(
                         str(payload.get("data_url") or ""),
                         clean(payload.get("name")),
+                        clean(payload.get("project_id")),
                     ),
                     HTTPStatus.CREATED,
                 )

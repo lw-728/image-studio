@@ -101,6 +101,15 @@ type StoredImage = {
   job_id: string
   batch_id?: string
   size?: string
+  project_id?: string
+  starred?: boolean
+}
+
+export type StoredProjectFolder = {
+  id: string
+  name: string
+  created_at: string
+  updated_at: string
 }
 
 type PromptLibrary = {
@@ -114,40 +123,14 @@ type PromptLibrary = {
   }
 }
 
-type PromptRegistrySource = {
-  id: string
-  name: string
-  homepage: string
-  upstreamUrl: string
-  count: number
-  path: string
-  sha256: string
-}
-
 const DB_NAME = 'klong-prompt-studio'
 const DB_VERSION = 2
 const DEFAULT_BASE_URL = 'https://api.klong.lat'
 const DEFAULT_MODEL = 'gpt-image-2'
+const PROMPT_VAULT_MODEL = 'klong-prompt-pro'
 const MAX_INPUT_IMAGES = 16
 const MAX_INPUT_BYTES = 30 * 1024 * 1024
 const INPUT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
-const PROMPT_REGISTRY_BASE = 'https://raw.githubusercontent.com/yukkcat/image-prompts/main/dist'
-const PROMPT_REGISTRY_MANIFEST_MAX_BYTES = 128 * 1024
-const PROMPT_REGISTRY_PAYLOAD_MAX_BYTES = 8 * 1024 * 1024
-const PROMPT_REGISTRY_TIMEOUT_MS = 30_000
-const PROMPT_REGISTRY_MANIFEST_FIELDS = new Set([
-  'schemaVersion', 'generatedAt', 'registryHash', 'total', 'promptsPath', 'sources',
-])
-const PROMPT_REGISTRY_SOURCE_FIELDS = new Set([
-  'id', 'name', 'homepage', 'upstreamUrl', 'count', 'path', 'sha256',
-])
-const PROMPT_REGISTRY_ITEM_FIELDS = new Set([
-  'id', 'sourceId', 'title', 'prompt', 'description', 'coverUrl', 'referenceImageUrls',
-  'tags', 'author', 'sourceUrl', 'createdAt', 'imageMode', 'imageModel', 'imageSize', 'imageCount',
-])
-const PROMPT_REGISTRY_REQUIRED_ITEM_FIELDS = new Set(
-  [...PROMPT_REGISTRY_ITEM_FIELDS].filter((field) => !['imageSize', 'imageCount'].includes(field)),
-)
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -253,281 +236,34 @@ function normalizeGeminiImageConfig(payload: Record<string, any>, size: string) 
   return { aspect_ratio: aspectRatio, image_size: imageSize }
 }
 
-function exactFields(value: Record<string, any>, expected: Set<string>, label: string) {
-  const fields = Object.keys(value)
-  if (fields.length !== expected.size || fields.some((field) => !expected.has(field))) {
-    throw new Error(`${label}字段与 schema v1 不匹配`)
+function parsePromptVaultCompletion(rawContent: string, fallbackTitle = 'AI 定制提示词') {
+  const text = String(rawContent || '').trim()
+  const blockMatch = text.match(/```(?:klong-prompt|json)\s*([\s\S]*?)```/i)
+  if (blockMatch) {
+    try {
+      const parsed = JSON.parse(blockMatch[1].trim())
+      if (plainRecord(parsed) && typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
+        return {
+          title: String(parsed.title || fallbackTitle).trim(),
+          prompt: parsed.prompt.trim(),
+          aspect_ratio: String(parsed.aspect_ratio || '').trim(),
+          image_model: String(parsed.image_model || '').trim(),
+          reference_image_urls: Array.isArray(parsed.reference_image_urls)
+            ? parsed.reference_image_urls.map(String).filter((u) => /^https?:\/\//i.test(u))
+            : [],
+          explanation: text.replace(blockMatch[0], '').trim(),
+        }
+      }
+    } catch {}
   }
-}
-
-function registryInline(value: unknown, field: string) {
-  if (typeof value !== 'string') throw new Error(`提示词 registry 的 ${field} 必须是字符串`)
-  return value.trim().replace(/\s+/gu, ' ')
-}
-
-function registryMultiline(value: unknown, field: string) {
-  if (typeof value !== 'string') throw new Error(`提示词 registry 的 ${field} 必须是字符串`)
-  return value
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => line.replace(/\s+$/u, ''))
-    .join('\n')
-    .trim()
-}
-
-function registryUrl(value: unknown, field: string, allowEmpty = false) {
-  if (typeof value !== 'string') throw new Error(`提示词 registry 的 ${field} 必须是字符串`)
-  const raw = value.trim()
-  if (!raw && allowEmpty) return ''
-  let parsed: URL
-  try {
-    parsed = new URL(raw)
-  } catch {
-    throw new Error(`提示词 registry 的 ${field} 不是有效 URL`)
-  }
-  if (/\s/u.test(raw) || !['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
-    throw new Error(`提示词 registry 的 ${field} 必须是绝对 HTTP(S) URL`)
-  }
-  return raw
-}
-
-function registryPath(value: unknown) {
-  if (typeof value !== 'string') throw new Error('提示词 registry 路径必须是字符串')
-  const path = value.replaceAll('\\', '/').replace(/^\/+/, '')
-  if (!path || path.split('/').includes('..') || !/^[A-Za-z0-9._/-]+$/.test(path)) {
-    throw new Error('提示词 registry 路径无效')
-  }
-  return path
-}
-
-function registryCreatedAt(value: unknown) {
-  const createdAt = registryInline(value, 'createdAt')
-  if (!createdAt) return ''
-  const date = createdAt.match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  if (date) {
-    const year = Number(date[1])
-    const month = Number(date[2])
-    const day = Number(date[3])
-    const parsed = new Date(Date.UTC(year, month - 1, day))
-    if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) {
-      throw new Error('提示词 registry 的 createdAt 日期无效')
-    }
-    return createdAt
-  }
-  const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
-  if (!dateTime.test(createdAt) || Number.isNaN(Date.parse(createdAt))) {
-    throw new Error('提示词 registry 的 createdAt 必须是日期或 RFC 3339 时间')
-  }
-  return createdAt
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  if (plainRecord(value)) {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
-  }
-  const serialized = JSON.stringify(value)
-  if (serialized === undefined) throw new Error('提示词 registry 包含无法序列化的数据')
-  return serialized
-}
-
-async function sha256Hex(bytes: Uint8Array) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes).buffer))
-  return [...digest].map((value) => value.toString(16).padStart(2, '0')).join('')
-}
-
-async function fetchRegistryBytes(path: string, maxBytes: number, force: boolean) {
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), PROMPT_REGISTRY_TIMEOUT_MS)
-  try {
-    const response = await fetch(`${PROMPT_REGISTRY_BASE}/${registryPath(path)}`, {
-      cache: force ? 'reload' : 'default',
-      credentials: 'omit',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error(`提示词 registry 下载失败：HTTP ${response.status}`)
-    const declaredLength = response.headers.get('Content-Length')
-    if (declaredLength) {
-      const length = Number(declaredLength)
-      if (!Number.isSafeInteger(length) || length < 0) throw new Error('提示词 registry 返回了无效长度')
-      if (length > maxBytes) throw new Error(`提示词 registry 响应超过 ${maxBytes} 字节`)
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.byteLength > maxBytes) throw new Error(`提示词 registry 响应超过 ${maxBytes} 字节`)
-    return bytes
-  } catch (error: any) {
-    if (error?.name === 'AbortError') throw new Error('提示词 registry 下载超时')
-    throw error
-  } finally {
-    window.clearTimeout(timer)
-  }
-}
-
-function parseRegistryJson(bytes: Uint8Array, label: string) {
-  try {
-    return JSON.parse(decoder.decode(bytes).replace(/^\uFEFF/u, ''))
-  } catch {
-    throw new Error(`提示词 registry 的 ${label} 不是有效 JSON`)
-  }
-}
-
-function normalizeRegistrySource(value: unknown): PromptRegistrySource {
-  if (!plainRecord(value)) throw new Error('提示词 registry 的来源必须是对象')
-  exactFields(value, PROMPT_REGISTRY_SOURCE_FIELDS, '提示词 registry 来源')
-  const id = registryInline(value.id, 'source.id')
-  const name = registryInline(value.name, 'source.name')
-  const homepage = registryUrl(value.homepage, 'source.homepage')
-  const upstreamUrl = registryUrl(value.upstreamUrl, 'source.upstreamUrl')
-  const path = registryPath(value.path)
-  const sha256 = registryInline(value.sha256, 'source.sha256').toLowerCase()
-  if (!/^[a-z0-9-]+$/.test(id) || !name) throw new Error(`提示词 registry 来源无效：${id.slice(0, 80)}`)
-  if (!Number.isInteger(value.count) || value.count < 0 || !/^[a-f0-9]{64}$/.test(sha256)) {
-    throw new Error(`提示词 registry 来源元数据无效：${id}`)
-  }
-  return { id, name: name.slice(0, 160), homepage, upstreamUrl, count: value.count, path, sha256 }
-}
-
-function normalizeRegistryItem(
-  value: unknown,
-  source: PromptRegistrySource,
-  sortOrder: number,
-) {
-  if (!plainRecord(value)) throw new Error('提示词 registry 的记录必须是对象')
-  const fields = Object.keys(value)
-  const unknown = fields.filter((field) => !PROMPT_REGISTRY_ITEM_FIELDS.has(field))
-  const missing = [...PROMPT_REGISTRY_REQUIRED_ITEM_FIELDS].filter((field) => !(field in value))
-  if (unknown.length) throw new Error(`提示词 registry 记录包含未知字段：${unknown.sort().join(', ')}`)
-  if (missing.length) throw new Error(`提示词 registry 记录缺少字段：${missing.sort().join(', ')}`)
-
-  const sourceId = registryInline(value.sourceId, 'sourceId')
-  const id = registryInline(value.id, 'id')
-  if (sourceId !== source.id || !new RegExp(`^${source.id}:[a-f0-9]{16}$`).test(id)) {
-    throw new Error(`提示词 registry 记录的 id/sourceId 无效：${id.slice(0, 120)}`)
-  }
-  const title = registryInline(value.title, 'title')
-  const prompt = registryMultiline(value.prompt, 'prompt')
-  const description = registryMultiline(value.description, 'description')
-  if (!title || !prompt) throw new Error(`提示词 registry 记录缺少标题或提示词：${id}`)
-  const coverUrl = registryUrl(value.coverUrl, 'coverUrl', true)
-  const sourceUrl = registryUrl(value.sourceUrl, 'sourceUrl')
-
-  if (!Array.isArray(value.referenceImageUrls)) throw new Error('提示词 registry 的 referenceImageUrls 必须是数组')
-  const references = value.referenceImageUrls.map((url: unknown) => registryUrl(url, 'referenceImageUrls[]'))
-  if (new Set(references).size !== references.length) throw new Error('提示词 registry 的参考图 URL 必须唯一')
-
-  if (!Array.isArray(value.tags)) throw new Error('提示词 registry 的 tags 必须是数组')
-  const tags = value.tags.map((tag: unknown) => registryInline(tag, 'tags[]'))
-  if (tags.some((tag: string) => !tag) || new Set(tags).size !== tags.length) {
-    throw new Error('提示词 registry 的 tags 必须是非空且唯一的字符串')
-  }
-
-  const imageMode = registryInline(value.imageMode, 'imageMode')
-  if (!['', 'generate', 'edit'].includes(imageMode)) throw new Error(`提示词 registry 的 imageMode 无效：${id}`)
-  const imageModel = registryInline(value.imageModel, 'imageModel')
-  const result: Record<string, any> = {
-    id,
-    title: title.slice(0, 160),
-    description: description.slice(0, 500),
-    prompt,
-    category: (tags[0] || '').slice(0, 80),
-    sub_category: (tags[1] || '').slice(0, 80),
-    preview: coverUrl.slice(0, 1200),
-    author: registryInline(value.author, 'author').slice(0, 120),
-    source_id: source.id,
-    source_name: source.name,
-    source_homepage: source.homepage,
-    source_url: sourceUrl.slice(0, 1200),
-    reference_image_urls: references.slice(0, 12),
-    tags: tags.slice(0, 24),
-    image_mode: imageMode,
-    image_model: imageModel.slice(0, 80),
-    created_at: registryCreatedAt(value.createdAt),
-    sort_order: sortOrder,
-  }
-  if ('imageSize' in value) {
-    const imageSize = registryInline(value.imageSize, 'imageSize')
-    if (!imageSize) throw new Error(`提示词 registry 的 imageSize 不能为空：${id}`)
-    result.image_size = imageSize.slice(0, 40)
-  }
-  if ('imageCount' in value) {
-    if (!Number.isInteger(value.imageCount) || value.imageCount < 1) {
-      throw new Error(`提示词 registry 的 imageCount 无效：${id}`)
-    }
-    result.image_count = value.imageCount
-  }
-  return result
-}
-
-async function fetchPromptRegistry(force = false): Promise<PromptLibrary> {
-  const started = performance.now()
-  const manifestBytes = await fetchRegistryBytes('manifest.json', PROMPT_REGISTRY_MANIFEST_MAX_BYTES, force)
-  const manifest = parseRegistryJson(manifestBytes, 'manifest')
-  if (!plainRecord(manifest)) throw new Error('提示词 registry manifest 必须是对象')
-  exactFields(manifest, PROMPT_REGISTRY_MANIFEST_FIELDS, '提示词 registry manifest')
-  if (manifest.schemaVersion !== 1) throw new Error(`不支持的提示词 registry schema：${String(manifest.schemaVersion)}`)
-  const revision = registryInline(manifest.registryHash, 'registryHash').toLowerCase()
-  const generatedAt = registryInline(manifest.generatedAt, 'generatedAt')
-  const promptsPath = registryPath(manifest.promptsPath)
-  if (!/^[a-f0-9]{64}$/.test(revision) || !generatedAt) throw new Error('提示词 registry manifest 缺少有效版本')
-  if (!Array.isArray(manifest.sources) || !manifest.sources.length) throw new Error('提示词 registry manifest 没有来源')
-  const sources = manifest.sources.map(normalizeRegistrySource)
-  if (new Set(sources.map((source) => source.id)).size !== sources.length) {
-    throw new Error('提示词 registry manifest 包含重复来源')
-  }
-  if (!Number.isInteger(manifest.total) || manifest.total < 0
-      || manifest.total !== sources.reduce((total, source) => total + source.count, 0)) {
-    throw new Error('提示词 registry manifest 总数与来源计数不一致')
-  }
-
-  const promptBytes = await fetchRegistryBytes(promptsPath, PROMPT_REGISTRY_PAYLOAD_MAX_BYTES, force)
-  const canonicalSources = encoder.encode(canonicalJson(manifest.sources))
-  const revisionInput = new Uint8Array(canonicalSources.byteLength + promptBytes.byteLength)
-  revisionInput.set(canonicalSources)
-  revisionInput.set(promptBytes, canonicalSources.byteLength)
-  if (await sha256Hex(revisionInput) !== revision) throw new Error('提示词 registry manifest 与提示词快照哈希不一致')
-
-  const rawItems = parseRegistryJson(promptBytes, '提示词快照')
-  if (!Array.isArray(rawItems) || rawItems.length !== manifest.total) {
-    throw new Error('提示词 registry 快照数量与 manifest 不一致')
-  }
-  const sourceById = new Map(sources.map((source) => [source.id, source]))
-  const sourceCounts = new Map(sources.map((source) => [source.id, 0]))
-  const seenIds = new Set<string>()
-  const items = rawItems.map((rawItem) => {
-    const sourceId = plainRecord(rawItem) && typeof rawItem.sourceId === 'string' ? rawItem.sourceId : ''
-    const source = sourceById.get(sourceId)
-    if (!source) throw new Error(`提示词 registry 记录引用了未知来源：${sourceId.slice(0, 80)}`)
-    const sortOrder = sourceCounts.get(sourceId) || 0
-    const item = normalizeRegistryItem(rawItem, source, sortOrder)
-    if (seenIds.has(item.id)) throw new Error(`提示词 registry 记录 ID 重复：${item.id}`)
-    seenIds.add(item.id)
-    sourceCounts.set(sourceId, sortOrder + 1)
-    return item
-  })
-  for (const source of sources) {
-    if (sourceCounts.get(source.id) !== source.count) throw new Error(`提示词 registry 来源计数不一致：${source.id}`)
-  }
-  const syncedAt = nowIso()
-  const fetchMs = Math.max(0, Math.round(performance.now() - started))
+  const cleanPrompt = text.replace(/^```[a-z-]*\n?/i, '').replace(/\n?```$/i, '').trim()
   return {
-    items,
-    sources: sources.map((source) => ({
-      id: source.id,
-      name: source.name,
-      adapter: 'registry',
-      url: source.upstreamUrl,
-      homepage: source.homepage,
-      registry_path: source.path,
-      count: source.count,
-      sha256: source.sha256,
-      status: 'ready',
-      error: '',
-      synced_at: syncedAt,
-      fetch_ms: fetchMs,
-    })),
-    synced_at: syncedAt,
-    registry: { url: PROMPT_REGISTRY_BASE, revision, generated_at: generatedAt },
+    title: fallbackTitle,
+    prompt: cleanPrompt,
+    aspect_ratio: '',
+    image_model: '',
+    reference_image_urls: [] as string[],
+    explanation: '',
   }
 }
 
@@ -963,8 +699,11 @@ class BrowserRuntime implements StudioRuntime {
     if (method === 'POST' && url.pathname === '/api/settings/keyring') return this.setKeyringOptions(payload)
     if (method === 'GET' && url.pathname === '/api/storage') return this.storageSnapshot()
     if (method === 'POST' && url.pathname === '/api/storage') return this.storageAction(payload)
+    if (method === 'GET' && url.pathname === '/api/projects') return this.projectsSnapshot()
+    if (method === 'POST' && url.pathname === '/api/projects') return this.mutateProjects(payload)
     if (method === 'GET' && url.pathname === '/api/library') return this.librarySnapshot()
     if (method === 'GET' && url.pathname === '/api/prompts') return this.promptPage(url.searchParams)
+    if (method === 'POST' && url.pathname === '/api/library/unlock') return this.unlockPromptViaChat(payload)
     if (method === 'POST' && url.pathname === '/api/refresh') return this.refreshLibrary()
     if (method === 'POST' && url.pathname === '/api/settings/test') return this.testConnection(payload)
     if (method === 'POST' && url.pathname === '/api/connections') return this.saveConnection('', payload)
@@ -1525,16 +1264,137 @@ class BrowserRuntime implements StudioRuntime {
     }
   }
 
-  private async loadPromptLibrary(force = false) {
-    if (force) {
-      this.promptLibrary = await fetchPromptRegistry(true)
-      return this.promptLibrary
+  private async storedProjectFolders(): Promise<StoredProjectFolder[]> {
+    const raw = await this.db.get('settings', 'project-folders')
+    if (!Array.isArray(raw)) return []
+    return raw
+      .filter((p) => plainRecord(p) && typeof p.id === 'string' && p.id !== 'default' && typeof p.name === 'string' && p.name.trim())
+      .map((p) => ({
+        id: String(p.id),
+        name: String(p.name).trim().slice(0, 36),
+        created_at: String(p.created_at || nowIso()),
+        updated_at: String(p.updated_at || p.created_at || nowIso()),
+      }))
+  }
+
+  private async activeProjectId(): Promise<string> {
+    const saved = String(await this.db.get('settings', 'active-project-id') || 'default').trim()
+    if (!saved || saved === 'default') return 'default'
+    const folders = await this.storedProjectFolders()
+    return folders.some((f) => f.id === saved) ? saved : 'default'
+  }
+
+  private async projectsSnapshot() {
+    const folders = await this.storedProjectFolders()
+    const activeId = await this.activeProjectId()
+    const allImages = await this.db.getAll('images') as StoredImage[]
+    const counts = new Map<string, { img: number; vid: number }>()
+    for (const item of allImages) {
+      if (item.is_reference_only) continue
+      const pid = item.project_id && folders.some((f) => f.id === item.project_id) ? item.project_id : 'default'
+      const cur = counts.get(pid) || { img: 0, vid: 0 }
+      if (item.media_type === 'video') cur.vid += 1
+      else cur.img += 1
+      counts.set(pid, cur)
     }
-    if (this.promptLibrary) return this.promptLibrary
-    const response = await fetch(new URL('prompt-library.json', document.baseURI))
-    if (!response.ok) throw new Error(`提示词快照加载失败：HTTP ${response.status}`)
+    const defCounts = counts.get('default') || { img: 0, vid: 0 }
+    const sorted = [...folders].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    return {
+      active_project_id: activeId,
+      items: [
+        { id: 'default', name: '默认项目', created_at: '', updated_at: '', image_count: defCounts.img, video_count: defCounts.vid },
+        ...sorted.map((f) => {
+          const c = counts.get(f.id) || { img: 0, vid: 0 }
+          return { ...f, image_count: c.img, video_count: c.vid }
+        }),
+      ],
+    }
+  }
+
+  private async mutateProjects(payload: Record<string, any>) {
+    const action = String(payload.action || '').trim()
+    const folders = await this.storedProjectFolders()
+    if (action === 'create') {
+      const name = String(payload.name || '').trim().slice(0, 36)
+      if (!name) throw new Error('请输入文件夹名称')
+      const now = nowIso()
+      const created: StoredProjectFolder = {
+        id: `proj_${randomId().slice(0, 10)}`,
+        name,
+        created_at: now,
+        updated_at: now,
+      }
+      folders.unshift(created)
+      await this.db.put('settings', folders, 'project-folders')
+      await this.db.put('settings', created.id, 'active-project-id')
+      return { ...(await this.projectsSnapshot()), created }
+    }
+    if (action === 'select') {
+      const targetId = String(payload.id || 'default').trim()
+      if (targetId !== 'default' && !folders.some((f) => f.id === targetId)) {
+        throw new Error('项目文件夹不存在')
+      }
+      await this.db.put('settings', targetId, 'active-project-id')
+      return this.projectsSnapshot()
+    }
+    if (action === 'rename') {
+      const targetId = String(payload.id || '').trim()
+      const name = String(payload.name || '').trim().slice(0, 36)
+      if (!targetId || targetId === 'default') throw new Error('默认项目不可重命名')
+      if (!name) throw new Error('文件夹名称不能为空')
+      const hit = folders.find((f) => f.id === targetId)
+      if (!hit) throw new Error('项目文件夹不存在')
+      hit.name = name
+      hit.updated_at = nowIso()
+      await this.db.put('settings', folders, 'project-folders')
+      return this.projectsSnapshot()
+    }
+    if (action === 'delete') {
+      const targetId = String(payload.id || '').trim()
+      if (!targetId || targetId === 'default') throw new Error('默认项目不可移除')
+      const nextFolders = folders.filter((f) => f.id !== targetId)
+      await this.db.put('settings', nextFolders, 'project-folders')
+      const allImages = await this.db.getAll('images') as StoredImage[]
+      const affectedImgs = allImages.filter((i) => i.project_id === targetId)
+      if (affectedImgs.length) {
+        const tx = this.db.transaction('images', 'readwrite')
+        for (const img of affectedImgs) {
+          tx.store.put({ ...img, project_id: 'default' })
+        }
+        await tx.done
+      }
+      const allJobs = await this.db.getAll('jobs') as Array<Record<string, any>>
+      const affectedJobs = allJobs.filter((j) => j.project_id === targetId)
+      if (affectedJobs.length) {
+        const jtx = this.db.transaction('jobs', 'readwrite')
+        for (const j of affectedJobs) {
+          jtx.store.put({ ...j, project_id: 'default' })
+        }
+        await jtx.done
+      }
+      if ((await this.activeProjectId()) === targetId) {
+        await this.db.put('settings', 'default', 'active-project-id')
+      }
+      return this.projectsSnapshot()
+    }
+    throw new Error(`不支持的项目文件夹操作：${action}`)
+  }
+
+  private async loadPromptLibrary(force = false) {
+    if (!force && this.promptLibrary) return this.promptLibrary
+    const response = await fetch(new URL('prompt-showcase.json', document.baseURI), {
+      cache: force ? 'reload' : 'default',
+    })
+    if (!response.ok) throw new Error(`提示词橱窗加载失败：HTTP ${response.status}`)
     const data = await response.json()
-    if (!Array.isArray(data.items) || !Array.isArray(data.sources)) throw new Error('提示词快照格式不正确')
+    if (!Array.isArray(data.items) || !Array.isArray(data.sources)) throw new Error('提示词橱窗格式不正确')
+    const unlockedMap = (await this.db.get('settings', 'unlocked-prompts-v1') as Record<string, string> | undefined) || {}
+    for (const item of data.items) {
+      if (item?.id && unlockedMap[item.id]) {
+        item.prompt = unlockedMap[item.id]
+        item.locked = false
+      }
+    }
     this.promptLibrary = data
     return data as PromptLibrary
   }
@@ -1546,7 +1406,9 @@ class BrowserRuntime implements StudioRuntime {
       syncing: false,
       synced_at: library.synced_at,
       prompt_count: library.items.length,
-      registry_revision: library.registry?.revision || '',
+      encrypted_vault: true,
+      skill_model: PROMPT_VAULT_MODEL,
+      registry_revision: library.registry?.revision || 'vault-v1',
       registry_generated_at: library.registry?.generated_at || '',
     }
   }
@@ -1574,12 +1436,120 @@ class BrowserRuntime implements StudioRuntime {
       const itemCategory = categoryLabel(item)
       if (category && itemCategory !== category) return false
       if (!keyword) return true
-      return ['title', 'description', 'prompt', 'category', 'sub_category', 'author', 'source_name']
-        .map((field) => String(item[field] || '')).join(' ').toLocaleLowerCase().includes(keyword)
+      return ['title', 'prompt_teaser', 'prompt', 'category', 'sub_category', 'source_name']
+        .map((field) => String(item[field] || ''))
+        .concat(Array.isArray(item.tags) ? item.tags.map(String) : [])
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(keyword)
     })
     return {
       items: items.slice(offset, offset + limit), total: items.length, offset, limit,
-      has_more: offset + limit < items.length, categories,
+      has_more: offset + limit < items.length, categories, encrypted_vault: true,
+    }
+  }
+
+  private async unlockPromptViaChat(payload: Record<string, any>) {
+    const itemId = String(payload.item_id || '').trim()
+    const query = String(payload.query || '').trim()
+    const customTwist = String(payload.custom_twist || '').trim()
+    const mediaType = String(payload.media_type || 'image') === 'video' ? 'video' : 'image'
+    if (!itemId && !query) throw new Error('请选择一个提示词卡片或输入创作需求')
+
+    const unlockedMap = (await this.db.get('settings', 'unlocked-prompts-v1') as Record<string, string> | undefined) || {}
+    if (itemId && !customTwist && unlockedMap[itemId]) {
+      const lib = await this.loadPromptLibrary()
+      const hit = lib.items.find((x) => x.id === itemId)
+      return {
+        ok: true,
+        cached: true,
+        item_id: itemId,
+        title: hit?.title || '已解锁提示词',
+        prompt: unlockedMap[itemId],
+        aspect_ratio: '',
+        image_model: hit?.image_model || '',
+        reference_image_urls: [],
+        explanation: '已在本地会话解锁缓存，本次免重复扣费。',
+        model_used: PROMPT_VAULT_MODEL,
+      }
+    }
+
+    const { connection, apiKey } = await this.resolveConnection(payload.connection_id, PROMPT_VAULT_MODEL)
+    const fallbackChatModel = connection.chat_models?.[0] || 'gpt-6-astra'
+    const lib = await this.loadPromptLibrary().catch(() => null)
+    const cardMeta = itemId && lib ? lib.items.find((x) => x.id === itemId) : null
+
+    const userInstruction = itemId
+      ? [
+          `[PROMPT_ID:${itemId}]`,
+          cardMeta?.title ? `参考卡片标题：${cardMeta.title}` : '',
+          cardMeta?.category ? `风格分类：${cardMeta.category} / ${cardMeta.sub_category || ''}` : '',
+          `目标载体：${mediaType === 'video' ? '视频运镜与画面提示词' : '高精度图像生成提示词'}`,
+          customTwist ? `定制改写需求：${customTwist}` : '请解锁并返回该卡片的完整专业提示词。',
+        ].filter(Boolean).join('\n')
+      : [
+          `[PROMPT_SKILL_SEARCH]`,
+          `目标载体：${mediaType === 'video' ? '视频生成（含主体动作、景别推拉摇移与光影）' : '图像生成（含构图、材质、光影与细节）'}`,
+          `创作意图：${query}`,
+          customTwist ? `补充要求：${customTwist}` : '',
+        ].filter(Boolean).join('\n')
+
+    const callModel = async (targetModel: string) => {
+      const res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
+        method: 'POST',
+        headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+        credentials: authCredentials(connection.base_url),
+        body: JSON.stringify({
+          model: targetModel,
+          stream: false,
+          temperature: 0.4,
+          messages: [
+            {
+              role: 'system',
+              content: '你是小恐龙加密提示词库 Skill 引擎。请直接输出可直接用于 AI 生图/生视频的高质量完整提示词，并在末尾附带 ```klong-prompt {"title":"...","prompt":"...","aspect_ratio":"1:1"} ``` 结构块。严禁批量导出词库。',
+            },
+            { role: 'user', content: userInstruction },
+          ],
+        }),
+      })
+      if (!res.ok) throw await responseError(res)
+      return res.json()
+    }
+
+    let respData: any
+    let usedModel = PROMPT_VAULT_MODEL
+    try {
+      respData = await callModel(PROMPT_VAULT_MODEL)
+    } catch (firstErr: any) {
+      if (fallbackChatModel && fallbackChatModel.toLowerCase() !== PROMPT_VAULT_MODEL) {
+        usedModel = fallbackChatModel
+        respData = await callModel(fallbackChatModel)
+      } else {
+        throw firstErr
+      }
+    }
+
+    const rawText = String(respData?.choices?.[0]?.message?.content || '').trim()
+    if (!rawText) throw new Error('提示词服务未返回有效内容')
+    const extracted = parsePromptVaultCompletion(rawText, cardMeta?.title || 'AI 定制提示词')
+
+    if (itemId && !customTwist && extracted.prompt) {
+      unlockedMap[itemId] = extracted.prompt
+      await this.db.put('settings', unlockedMap, 'unlocked-prompts-v1').catch(() => null)
+      if (cardMeta) {
+        cardMeta.prompt = extracted.prompt
+        cardMeta.locked = false
+      }
+    }
+
+    return {
+      ok: true,
+      cached: false,
+      item_id: itemId,
+      ...extracted,
+      model_used: usedModel,
+      connection_name: connection.name,
+      usage: respData?.usage || null,
     }
   }
 
@@ -1680,30 +1650,39 @@ class BrowserRuntime implements StudioRuntime {
     return {
       ...publicImage,
       media_type: image.media_type || 'image',
+      project_id: image.project_id || 'default',
+      starred: Boolean(image.starred),
       relative_path: image.name,
       url,
       ...(references.length ? { references, reference_count: references.length } : {}),
     }
   }
 
-  private async galleryRecords(keyword = '', mediaType = 'all') {
+  private async galleryRecords(keyword = '', mediaType = 'all', projectId = 'all', starredOnly = false) {
     const value = keyword.trim().toLocaleLowerCase()
+    const folders = await this.storedProjectFolders()
+    const validIds = new Set(folders.map((f) => f.id))
     const images = await this.db.getAll('images') as StoredImage[]
     return images.filter((image) => {
       if (image.is_reference_only) return false
       const kind = image.media_type || 'image'
       if (mediaType === 'image' && kind !== 'image') return false
       if (mediaType === 'video' && kind !== 'video') return false
+      if (starredOnly && !image.starred) return false
+      const itemProj = image.project_id && validIds.has(image.project_id) ? image.project_id : 'default'
+      if (projectId && projectId !== 'all' && itemProj !== projectId) return false
       return !value || `${image.name} ${image.prompt} ${image.model}`.toLocaleLowerCase().includes(value)
     })
   }
 
   private async galleryPage(params: URLSearchParams) {
     const offset = Math.max(0, Number(params.get('offset') || 0))
-    const limit = Math.min(60, Math.max(1, Number(params.get('limit') || 24)))
+    const limit = Math.min(80, Math.max(1, Number(params.get('limit') || 24)))
     const sort = String(params.get('sort') || 'created_desc')
     const mediaType = String(params.get('media_type') || 'all')
-    const records = await this.galleryRecords(String(params.get('keyword') || ''), mediaType)
+    const projectId = String(params.get('project_id') || 'all')
+    const starredOnly = params.get('starred') === '1' || params.get('starred') === 'true'
+    const records = await this.galleryRecords(String(params.get('keyword') || ''), mediaType, projectId, starredOnly)
     records.sort((left, right) => {
       let result = 0
       if (sort.startsWith('name_')) result = left.name.localeCompare(right.name, 'zh-CN')
@@ -1749,9 +1728,12 @@ class BrowserRuntime implements StudioRuntime {
     const rawName = String(payload.name || 'reference').replace(/\.[^.]+$/, '').slice(0, 40) || 'reference'
     const name = `${rawName}-${id.slice(0, 6)}${ext}`
     const createdAt = nowIso()
+    const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
     const record: StoredImage = {
       id,
       media_type: 'image',
+      project_id: projectId,
+      starred: false,
       name,
       bytes: blob.size,
       created_at: createdAt,
@@ -1768,11 +1750,32 @@ class BrowserRuntime implements StudioRuntime {
       url = URL.createObjectURL(blob)
       this.objectUrls.set(id, url)
     }
-    return { id, media_type: 'image', name, bytes: blob.size, created_at: createdAt, url }
+    return { id, media_type: 'image', project_id: projectId, starred: false, name, bytes: blob.size, created_at: createdAt, url }
   }
 
   private async galleryAction(payload: Record<string, any>) {
-    if (payload.action !== 'delete') throw new Error('不支持的作品库操作')
+    const action = String(payload.action || '')
+    if (action === 'star') {
+      const images = await this.selectedImages(payload)
+      const nextStar = payload.starred === undefined ? !images[0]?.starred : Boolean(payload.starred)
+      const tx = this.db.transaction('images', 'readwrite')
+      for (const img of images) {
+        tx.store.put({ ...img, starred: nextStar })
+      }
+      await tx.done
+      return { action: 'star', affected: images.length, starred: nextStar }
+    }
+    if (action === 'move_project') {
+      const targetProj = String(payload.project_id || 'default').trim() || 'default'
+      const images = await this.selectedImages(payload)
+      const tx = this.db.transaction('images', 'readwrite')
+      for (const img of images) {
+        tx.store.put({ ...img, project_id: targetProj })
+      }
+      await tx.done
+      return { action: 'move_project', affected: images.length, project_id: targetProj }
+    }
+    if (action !== 'delete') throw new Error('不支持的作品库操作')
     const images = await this.selectedImages(payload)
     const transaction = this.db.transaction('images', 'readwrite')
     for (const image of images) transaction.store.delete(image.id)
@@ -1874,6 +1877,7 @@ class BrowserRuntime implements StudioRuntime {
     return {
       id: job.id,
       media_type: mediaType,
+      project_id: job.project_id || 'default',
       name: job.name,
       status: job.status,
       created_at: job.created_at,
@@ -1901,9 +1905,13 @@ class BrowserRuntime implements StudioRuntime {
   private async jobHistory(params: URLSearchParams) {
     const limit = Math.min(100, Math.max(1, Number(params.get('limit') || 50)))
     const mediaType = String(params.get('media_type') || 'all')
+    const projectId = String(params.get('project_id') || 'all')
     let jobs = await this.db.getAll('jobs') as Array<Record<string, any>>
     if (mediaType === 'image' || mediaType === 'video') {
       jobs = jobs.filter((j) => (j.media_type || 'image') === mediaType)
+    }
+    if (projectId && projectId !== 'all') {
+      jobs = jobs.filter((j) => (j.project_id || 'default') === projectId)
     }
     jobs.sort((left, right) => String(right.updated_at || right.created_at).localeCompare(String(left.updated_at || left.created_at)))
     const hydrated = await Promise.all(jobs.slice(0, limit).map((job) => this.hydrateJob(job)))
@@ -2037,9 +2045,11 @@ class BrowserRuntime implements StudioRuntime {
       count,
       concurrency,
     }
+    const projectId = String(payload.project_id || previousJob?.project_id || await this.activeProjectId() || 'default')
     const job = {
       id: continueJobId || randomId().slice(0, 16),
       media_type: 'image',
+      project_id: projectId,
       batch_id: batch.id,
       name: previousJob
         ? deriveSmartJobTitle(prompt, previousJob.name, 'image')
@@ -2500,10 +2510,12 @@ class BrowserRuntime implements StudioRuntime {
       releaseEphemeralMediaRefs(internalBlobRefs)
       throw err
     }
+    const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
     const createdAt = nowIso()
     const job: Record<string, any> = {
       id: randomId().slice(0, 16),
       media_type: 'video',
+      project_id: projectId,
       name: deriveSmartJobTitle(prompt, payload.filename, 'video'),
       status: 'queued',
       created_at: createdAt,
@@ -2675,6 +2687,8 @@ class BrowserRuntime implements StudioRuntime {
       const stored: StoredImage = {
         id: videoId,
         media_type: 'video',
+        project_id: job.project_id || 'default',
+        starred: false,
         name,
         bytes: blob.size,
         created_at: nowIso(),
@@ -2764,6 +2778,8 @@ class BrowserRuntime implements StudioRuntime {
           const stored: StoredImage = {
             id: imageId,
             media_type: 'image',
+            project_id: job.project_id || 'default',
+            starred: false,
             name,
             bytes: generated.blob.size,
             created_at: nowIso(),

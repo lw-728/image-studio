@@ -40,6 +40,17 @@
         >
           <Icon icon="lucide:github" width="15" height="15" />
         </a>
+
+        <ProjectFolderPopover
+          :folders="projectFolders"
+          :active-project-id="activeProjectId"
+          align="left"
+          @select="switchProjectFolder"
+          @create="createProjectFolder"
+          @rename="renameProjectFolder"
+          @delete="deleteProjectFolder"
+          @open-kl-canvas="sendCurrentFolderToKlCanvas"
+        />
       </div>
 
       <!-- Center Capsule Switcher (Screenshot 2 Stadium Track + Spring Glider, No "工作台", No Counts) -->
@@ -63,6 +74,16 @@
         >
           <span class="ka-inspector-dot" :class="{ running: hasRunningInspectorJob }"></span>
           <span>执行台</span>
+        </button>
+
+        <button
+          type="button"
+          class="ka-nav-link"
+          title="打开 space.klong.lat KL 无限画布并同步当前项目素材"
+          @click="sendCurrentFolderToKlCanvas"
+        >
+          <Icon icon="lucide:external-link" width="13" height="13" />
+          <span>KL 画布</span>
         </button>
 
         <button
@@ -760,7 +781,15 @@
                 <span>参考图片</span>
                 <div style="display: inline-flex; align-items: center; gap: 10px">
                   <button
-                    v-if="boardImageAssets.length"
+                    type="button"
+                    class="ka-link"
+                    title="打开内置轻量微画布：支持跨文件夹拼贴摆位、运镜箭头与局部涂抹重绘蒙版"
+                    @click="openCanvasComposerFromImage"
+                  >
+                    画布构图
+                  </button>
+                  <button
+                    v-if="allImageAssets.length"
                     type="button"
                     class="ka-link"
                     @click="imageAssetPickerOpen = !imageAssetPickerOpen"
@@ -795,28 +824,41 @@
                   <Icon icon="lucide:plus" width="17" height="17" />
                 </button>
               </div>
-              <div v-if="imageAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
-                <div
-                  v-for="img in boardImageAssets.slice(0, 12)"
-                  :key="img.id"
-                  role="button"
-                  tabindex="0"
-                  class="ka-ref-tile ka-picker-tile"
-                  style="width: 46px; height: 46px"
-                  :title="`追加「${img.name}」为参考图`"
-                  @click="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
-                  @keydown.enter.prevent="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
-                >
-                  <img :src="img.url" alt="" />
-                  <button
-                    type="button"
-                    class="ka-ref-del"
-                    title="删除此引用图片"
-                    aria-label="删除此引用图片"
-                    @click.stop="deleteQuickReferenceAsset(img)"
+              <div v-if="imageAssetPickerOpen && allImageAssets.length" style="padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap">
+                  <div class="ka-picker-scope-bar">
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
+                  </div>
+                  <small style="font-size: 11px; color: var(--st-text-3)">点选追加参考</small>
+                </div>
+                <div v-if="scopedPickerImages.length" class="ka-ref-grid">
+                  <div
+                    v-for="img in scopedPickerImages.slice(0, 16)"
+                    :key="img.id"
+                    role="button"
+                    tabindex="0"
+                    class="ka-ref-tile ka-picker-tile"
+                    style="width: 46px; height: 46px"
+                    :title="`追加「${img.name}」为参考图`"
+                    @click="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
+                    @keydown.enter.prevent="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
                   >
-                    <Icon icon="lucide:x" width="10" height="10" />
-                  </button>
+                    <img :src="img.url" alt="" />
+                    <button
+                      type="button"
+                      class="ka-ref-del"
+                      title="删除此引用图片"
+                      aria-label="删除此引用图片"
+                      @click.stop="deleteQuickReferenceAsset(img)"
+                    >
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
+                </div>
+                <div v-else style="font-size: 11.5px; color: var(--st-text-3); padding: 4px 2px">
+                  {{ refPickerScope === 'starred' ? '暂无星标图片，可在作品右上角点星标跨夹收藏' : '当前文件夹暂无图片，可切换至「全部文件夹」跨夹选用' }}
                 </div>
               </div>
             </div>
@@ -1042,14 +1084,24 @@
                   :items="imageHistoryItems"
                   :active-id="job?.id || ''"
                   media-type="image"
-                  wall-label="近期作品墙"
-                  panel-title="图片创作记录"
+                  wall-label="本文件夹作品墙"
+                  panel-title="当前文件夹记录"
                   @select="onPickImageHistory"
                   @refill="refillFromImageHistory"
                   @delete="deleteHistoryJobItem"
                   @delete-many="deleteHistoryJobIds"
                 />
-                <button v-if="job" type="button" class="ka-btn sm" @click="startNewCreation">新建</button>
+                <button
+                  v-if="boardImageAssets.length"
+                  type="button"
+                  class="ka-btn sm"
+                  title="将当前画面复制并打开 space.klong.lat KL 无限画布编排"
+                  @click="sendCurrentFolderToKlCanvas"
+                >
+                  <Icon icon="lucide:external-link" width="12.5" height="12.5" />
+                  <span>KL 画布</span>
+                </button>
+                <button v-if="job" type="button" class="ka-btn sm" @click="job = null">返回作品流</button>
               </div>
             </header>
 
@@ -1131,6 +1183,15 @@
                           >
                             <Icon icon="lucide:wand-sparkles" width="13" height="13" />
                             <span>同款词</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="ka-dock-btn"
+                            title="送入微画布拼贴、画箭头或涂抹局部重绘蒙版"
+                            @click="openCanvasForAsset({ id: slot.image.id, name: `结果 ${slot.image.index}`, url: slot.image.url })"
+                          >
+                            <Icon icon="lucide:paintbrush" width="13" height="13" />
+                            <span>画布精修</span>
                           </button>
                           <button
                             type="button"
@@ -1224,64 +1285,83 @@
                 </div>
               </template>
 
-              <!-- Idle Artwork Wall: True Horizontal-First Balanced Masonry -->
-              <div v-else-if="boardImageAssets.length" class="ka-true-masonry">
-                <div
-                  v-for="(col, colIdx) in balancedBoardColumns"
-                  :key="colIdx"
-                  class="ka-masonry-col"
-                >
-                  <article
-                    v-for="img in col"
-                    :key="img.id"
-                    class="ka-art-card"
-                    :style="img.width && img.height && !isImgLoaded(img.url) ? { aspectRatio: `${img.width} / ${img.height}` } : undefined"
-                  >
-                    <div v-if="!isImgLoaded(img.url)" class="ka-img-shimmer" aria-hidden="true"></div>
-                    <img
-                      :src="img.url"
-                      :alt="img.name"
-                      loading="lazy"
-                      class="ka-progressive-img"
-                      :class="{ 'is-loaded': isImgLoaded(img.url) }"
-                      style="cursor: zoom-in"
-                      @load="markImgLoaded(img.url)"
-                      @error="markImgLoaded(img.url)"
-                      @click="openGalleryImage(img)"
-                    />
-                    <div class="ka-card-scrim" aria-hidden="true"></div>
-                    <div class="ka-hover-dock" @click.stop>
-                      <button
-                        v-if="img.prompt || img.references?.length"
-                        type="button"
-                        class="ka-dock-btn"
-                        :title="img.references?.length ? `复用该图的提示词与 ${img.references.length} 张原参考图` : '复用该图的提示词与参数'"
-                        @click="reuseArtworkRecipe(img)"
-                      >
-                        <Icon icon="lucide:wand-sparkles" width="13" height="13" />
-                        <span>{{ img.references?.length ? '词+参' : '同款词' }}</span>
-                      </button>
-                      <button type="button" class="ka-dock-btn" title="将此图设为参考图继续精修" @click="sendAssetToImage(img)">
-                        <Icon icon="lucide:image-plus" width="13" height="13" />
-                        <span>参考图</span>
-                      </button>
-                      <button type="button" class="ka-dock-btn" title="以此图作为首帧生成视频" @click="sendAssetToVideo(img)">
-                        <Icon icon="lucide:clapperboard" width="13" height="13" />
-                        <span>转视频</span>
-                      </button>
-                      <span class="ka-dock-sep" aria-hidden="true"></span>
-                      <a :href="downloadHref(img.url)" :download="img.name" class="ka-dock-btn" title="下载原图">
-                        <Icon icon="lucide:download" width="13" height="13" />
-                        <span>下载</span>
-                      </a>
-                    </div>
-                  </article>
+              <!-- Continuous Folder Artwork Wall: stays visible right below active batch so consecutive generations accumulate naturally -->
+              <template v-if="folderFeedImageAssets.length">
+                <div v-if="job" class="ka-folder-feed-divider">
+                  <span><strong>{{ activeProjectName }}</strong> 文件夹已沉淀作品 ({{ folderFeedImageAssets.length }})</span>
+                  <small style="color: var(--st-text-3)">点星标可跨文件夹随时引用</small>
                 </div>
-              </div>
+                <div class="ka-true-masonry">
+                  <div
+                    v-for="(col, colIdx) in balancedBoardColumns"
+                    :key="colIdx"
+                    class="ka-masonry-col"
+                  >
+                    <article
+                      v-for="img in col"
+                      :key="img.id"
+                      class="ka-art-card"
+                      :style="img.width && img.height && !isImgLoaded(img.url) ? { aspectRatio: `${img.width} / ${img.height}` } : undefined"
+                    >
+                      <button
+                        type="button"
+                        class="ka-card-star-btn"
+                        :class="{ 'is-starred': Boolean(img.starred) }"
+                        :title="img.starred ? '取消星标常用' : '设为星标常用（支持跨文件夹一键引用）'"
+                        @click.stop="toggleStarAsset(img)"
+                      >
+                        <Icon :icon="img.starred ? 'lucide:star-filled' : 'lucide:star'" width="13" height="13" />
+                      </button>
+                      <div v-if="!isImgLoaded(img.url)" class="ka-img-shimmer" aria-hidden="true"></div>
+                      <img
+                        :src="img.url"
+                        :alt="img.name"
+                        loading="lazy"
+                        class="ka-progressive-img"
+                        :class="{ 'is-loaded': isImgLoaded(img.url) }"
+                        style="cursor: zoom-in"
+                        @load="markImgLoaded(img.url)"
+                        @error="markImgLoaded(img.url)"
+                        @click="openGalleryImage(img)"
+                      />
+                      <div class="ka-card-scrim" aria-hidden="true"></div>
+                      <div class="ka-hover-dock" @click.stop>
+                        <button
+                          v-if="img.prompt || img.references?.length"
+                          type="button"
+                          class="ka-dock-btn"
+                          :title="img.references?.length ? `复用该图的提示词与 ${img.references.length} 张原参考图` : '复用该图的提示词与参数'"
+                          @click="reuseArtworkRecipe(img)"
+                        >
+                          <Icon icon="lucide:wand-sparkles" width="13" height="13" />
+                          <span>{{ img.references?.length ? '词+参' : '同款词' }}</span>
+                        </button>
+                        <button type="button" class="ka-dock-btn" title="送入微画布拼贴或涂抹局部重绘" @click="openCanvasForAsset(img)">
+                          <Icon icon="lucide:paintbrush" width="13" height="13" />
+                          <span>精修</span>
+                        </button>
+                        <button type="button" class="ka-dock-btn" title="将此图设为参考图继续精修" @click="sendAssetToImage(img)">
+                          <Icon icon="lucide:image-plus" width="13" height="13" />
+                          <span>参考图</span>
+                        </button>
+                        <button type="button" class="ka-dock-btn" title="以此图作为首帧生成视频" @click="sendAssetToVideo(img)">
+                          <Icon icon="lucide:clapperboard" width="13" height="13" />
+                          <span>转视频</span>
+                        </button>
+                        <span class="ka-dock-sep" aria-hidden="true"></span>
+                        <a :href="downloadHref(img.url)" :download="img.name" class="ka-dock-btn" title="下载原图">
+                          <Icon icon="lucide:download" width="13" height="13" />
+                          <span>下载</span>
+                        </a>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </template>
 
-              <div v-else class="ka-stage-placeholder">
-                <Icon icon="lucide:sparkles" width="24" height="24" />
-                <span>在左侧配置提示词与画面比例后点击「立即生成」</span>
+              <div v-else-if="!job" class="ka-stage-placeholder">
+                <Icon icon="lucide:folder-open" width="24" height="24" />
+                <span>当前文件夹「{{ activeProjectName }}」暂无画作，在左侧配置提示词后点击「立即生成」，连续出图会自动沉淀在此文件夹内</span>
               </div>
             </div>
           </div>
@@ -1372,7 +1452,7 @@
                 <div class="ka-label">
                   <span>原视频素材 ({{ Math.min(1, totalVideoRefVideos) }}/1 必填)</span>
                   <div style="display: inline-flex; align-items: center; gap: 10px">
-                    <button v-if="boardVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
+                    <button v-if="allVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
                       作品选视频
                     </button>
                     <button type="button" class="ka-link" @click="videoVideoUrlOpen = !videoVideoUrlOpen">
@@ -1452,7 +1532,10 @@
                   <div class="ka-label">
                     <span>{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 多参考图' }}</span>
                     <div style="display: inline-flex; align-items: center; gap: 8px">
-                      <button v-if="boardImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
+                      <button type="button" class="ka-link" title="用微画布跨夹拼贴首帧或绘制镜头运动方向箭头" @click="openCanvasComposerFromVideo">
+                        画布首帧
+                      </button>
+                      <button v-if="allImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
                         作品选图
                       </button>
                       <button type="button" class="ka-link" @click="videoImageUrlOpen = !videoImageUrlOpen">
@@ -1531,29 +1614,37 @@
                 </div>
               </div>
 
-              <div v-if="videoAssetPickerOpen && boardImageAssets.length" class="ka-ref-grid" style="margin-top: -4px; padding: 8px; background: var(--st-inset); border-radius: 10px">
-                <div
-                  v-for="img in boardImageAssets.slice(0, 12)"
-                  :key="img.id"
-                  role="button"
-                  tabindex="0"
-                  class="ka-ref-tile ka-picker-tile"
-                  style="width: 46px; height: 46px"
-                  :title="`点击追加「${img.name}」为参考图`"
-                  @click="pickGalleryImageForVideo(img)"
-                  @keydown.enter.prevent="pickGalleryImageForVideo(img)"
-                >
-                  <img :src="img.url" alt="" />
-                  <button
-                    type="button"
-                    class="ka-ref-del"
-                    title="删除此引用图片"
-                    aria-label="删除此引用图片"
-                    @click.stop="deleteQuickReferenceAsset(img)"
-                  >
-                    <Icon icon="lucide:x" width="10" height="10" />
-                  </button>
+              <div v-if="videoAssetPickerOpen && allImageAssets.length" style="margin-top: -4px; padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
+                <div class="ka-picker-scope-bar" style="align-self: flex-start">
+                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
+                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                 </div>
+                <div v-if="scopedPickerImages.length" class="ka-ref-grid">
+                  <div
+                    v-for="img in scopedPickerImages.slice(0, 16)"
+                    :key="img.id"
+                    role="button"
+                    tabindex="0"
+                    class="ka-ref-tile ka-picker-tile"
+                    style="width: 46px; height: 46px"
+                    :title="`点击追加「${img.name}」为参考图`"
+                    @click="pickGalleryImageForVideo(img)"
+                    @keydown.enter.prevent="pickGalleryImageForVideo(img)"
+                  >
+                    <img :src="img.url" alt="" />
+                    <button
+                      type="button"
+                      class="ka-ref-del"
+                      title="删除此引用图片"
+                      aria-label="删除此引用图片"
+                      @click.stop="deleteQuickReferenceAsset(img)"
+                    >
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
+                </div>
+                <div v-else style="font-size: 11.5px; color: var(--st-text-3)">暂无匹配图片，可切至「全部文件夹」选用</div>
               </div>
 
               <div v-if="videoImageUrlOpen" style="display: flex; gap: 6px; margin-top: -4px">
@@ -1573,7 +1664,7 @@
                 <div class="ka-label">
                   <span>{{ totalVideoRefVideos > 0 ? `参考视频 (${totalVideoRefVideos}/${maxVideoRefVideos})` : `参考视频 (最多 ${maxVideoRefVideos} 段)` }}</span>
                   <div style="display: inline-flex; align-items: center; gap: 10px">
-                    <button v-if="boardVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
+                    <button v-if="allVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
                       作品选视频
                     </button>
                     <button type="button" class="ka-link" @click="videoVideoUrlOpen = !videoVideoUrlOpen">
@@ -1605,29 +1696,37 @@
                     <Icon icon="lucide:video" width="17" height="17" />
                   </button>
                 </div>
-                <div v-if="videoVideoAssetPickerOpen && boardVideoAssets.length" class="ka-ref-grid" style="padding: 8px; background: var(--st-inset); border-radius: 10px">
-                  <div
-                    v-for="vid in boardVideoAssets.slice(0, 8)"
-                    :key="vid.id"
-                    role="button"
-                    tabindex="0"
-                    class="ka-ref-tile ka-picker-tile"
-                    style="width: 52px; height: 40px"
-                    :title="`点击添加「${vid.name}」为参考视频`"
-                    @click="pickGalleryVideoForRef(vid, false)"
-                    @keydown.enter.prevent="pickGalleryVideoForRef(vid, false)"
-                  >
-                    <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
-                    <button
-                      type="button"
-                      class="ka-ref-del"
-                      title="删除此引用视频"
-                      aria-label="删除此引用视频"
-                      @click.stop="deleteQuickReferenceAsset(vid)"
-                    >
-                      <Icon icon="lucide:x" width="10" height="10" />
-                    </button>
+                <div v-if="videoVideoAssetPickerOpen && allVideoAssets.length" style="padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
+                  <div class="ka-picker-scope-bar" style="align-self: flex-start">
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                   </div>
+                  <div v-if="scopedPickerVideos.length" class="ka-ref-grid">
+                    <div
+                      v-for="vid in scopedPickerVideos.slice(0, 12)"
+                      :key="vid.id"
+                      role="button"
+                      tabindex="0"
+                      class="ka-ref-tile ka-picker-tile"
+                      style="width: 52px; height: 40px"
+                      :title="`点击添加「${vid.name}」为参考视频`"
+                      @click="pickGalleryVideoForRef(vid, false)"
+                      @keydown.enter.prevent="pickGalleryVideoForRef(vid, false)"
+                    >
+                      <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                      <button
+                        type="button"
+                        class="ka-ref-del"
+                        title="删除此引用视频"
+                        aria-label="删除此引用视频"
+                        @click.stop="deleteQuickReferenceAsset(vid)"
+                      >
+                        <Icon icon="lucide:x" width="10" height="10" />
+                      </button>
+                    </div>
+                  </div>
+                  <div v-else style="font-size: 11.5px; color: var(--st-text-3)">暂无匹配视频，可切至「全部文件夹」选用</div>
                 </div>
                 <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
                   <input
@@ -1936,9 +2035,21 @@
               </div>
 
               <div v-if="boardVideoAssets.length">
-                <div style="font-size: 12px; color: var(--st-text-3); margin-bottom: 10px">近期生成样片</div>
+                <div style="font-size: 12px; color: var(--st-text-3); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between">
+                  <span>当前文件夹「{{ activeProjectName }}」生成样片 ({{ boardVideoAssets.length }})</span>
+                  <small>点星标可跨夹快速引用</small>
+                </div>
                 <div class="ka-video-samples-grid">
                   <article v-for="vid in boardVideoAssets" :key="vid.id" class="ka-art-card" style="margin-bottom: 0; cursor: pointer" @click="openGalleryImage(vid)">
+                    <button
+                      type="button"
+                      class="ka-card-star-btn"
+                      :class="{ 'is-starred': Boolean(vid.starred) }"
+                      :title="vid.starred ? '取消星标常用' : '设为星标常用'"
+                      @click.stop="toggleStarAsset(vid)"
+                    >
+                      <Icon :icon="vid.starred ? 'lucide:star-filled' : 'lucide:star'" width="13" height="13" />
+                    </button>
                     <video :src="vid.url" muted loop playsinline preload="auto" style="aspect-ratio: 16 / 9; object-fit: cover" @loadeddata="primeVideoThumb" @mouseenter="($event.target as HTMLVideoElement).play()" @mouseleave="($event.target as HTMLVideoElement).pause()"></video>
                     <div class="ka-card-scrim" aria-hidden="true"></div>
                     <div class="ka-hover-dock" @click.stop>
@@ -1969,13 +2080,55 @@
           </div>
         </section>
 
-        <!-- ---------- PAGE 4: 提示词集 (Custom Category Dropdown + Rounded Cards) ---------- -->
+        <!-- ---------- PAGE 4: 提示词集 (Encrypted Server Vault + Chat Skill Billing) ---------- -->
         <section v-else-if="activeView === 'prompts'" key="prompts" class="ka-hub-page">
           <div class="ka-hub-inner">
+            <!-- Server-Side Encrypted Prompt Skill AI Bar -->
+            <div class="ka-prompt-skill-panel">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
+                <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                  <Icon icon="lucide:lock" width="14" height="14" style="color: var(--st-ok)" />
+                  <strong style="font-size: 13px">云端加密提示词库 Skill 引擎 (klong-prompt-pro)</strong>
+                  <span class="ka-pill">服务端加密托管 / 对话密钥计费</span>
+                </div>
+                <div class="ka-picker-scope-bar">
+                  <button type="button" class="ka-scope-pill" :class="{ active: promptSkillMedia === 'image' }" @click="promptSkillMedia = 'image'">生图提示词</button>
+                  <button type="button" class="ka-scope-pill" :class="{ active: promptSkillMedia === 'video' }" @click="promptSkillMedia = 'video'">视频运镜词</button>
+                </div>
+              </div>
+
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                <input
+                  v-model="promptSkillQuery"
+                  type="text"
+                  class="ka-input"
+                  style="flex: 1; min-width: 240px; height: 36px"
+                  placeholder="输入画面想法或镜头创意（例如：3D毛绒盲盒小恐龙三视图 / 仙侠雨夜一镜到底运镜），调用加密词库检索定制…"
+                  @keydown.enter.prevent="runPromptVaultSearch"
+                />
+                <button type="button" class="ka-btn primary" style="height: 36px" :disabled="promptSkillBusy || !promptSkillQuery.trim()" @click="runPromptVaultSearch">
+                  <Icon :icon="promptSkillBusy ? 'lucide:loader-circle' : 'lucide:sparkles'" :class="{ spin: promptSkillBusy }" width="13.5" height="13.5" />
+                  <span>{{ promptSkillBusy ? '云端检索生成中…' : 'AI 检索生成' }}</span>
+                </button>
+              </div>
+
+              <div v-if="promptSkillResult" class="ka-prompt-result-box">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex-wrap: wrap">
+                  <strong style="font-size: 12.5px">{{ promptSkillResult.title || '定制专业提示词' }}</strong>
+                  <div style="display: inline-flex; gap: 6px">
+                    <button type="button" class="ka-btn sm" @click="copyPrompt(promptSkillResult.prompt)">复制</button>
+                    <button v-if="promptSkillMedia === 'video'" type="button" class="ka-btn sm primary" @click="applyCraftedPromptToVideo(promptSkillResult.prompt)">带入生视频</button>
+                    <button v-else type="button" class="ka-btn sm primary" @click="applyCraftedPromptToImage(promptSkillResult)">带入生图</button>
+                  </div>
+                </div>
+                <div>{{ promptSkillResult.prompt }}</div>
+              </div>
+            </div>
+
             <div class="ka-search-row">
               <div class="ka-search-input-wrap">
                 <Icon icon="lucide:search" width="15" height="15" style="color: var(--st-text-3)" />
-                <input v-model="filters.keyword" type="search" placeholder="搜索标题、提示词内容或风格标签…" />
+                <input v-model="filters.keyword" type="search" placeholder="搜索灵感橱窗标题或风格标签…" />
                 <button v-if="hasFilters" type="button" class="ka-link" @click="clearFilters">清除</button>
               </div>
 
@@ -1990,9 +2143,6 @@
                   :min-menu-width="190"
                   style="width: 176px"
                 />
-                <button type="button" class="ka-btn" style="height: 38px" :disabled="library.syncing" @click="refreshAll">
-                  <Icon icon="lucide:refresh-cw" :class="{ spin: library.syncing }" width="13" height="13" />同步词库
-                </button>
               </div>
             </div>
 
@@ -2034,11 +2184,19 @@
                     />
                   </template>
                   <div v-else style="padding: 16px; font-size: 12px; color: var(--st-text-2); line-height: 1.55">
-                    {{ item.prompt.slice(0, 120) }}…
+                    {{ (item.prompt || item.prompt_teaser || '云端加密提示词，点击调用密钥解锁同款…').slice(0, 120) }}
                   </div>
                   <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px">
                     <strong style="font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.title }}</strong>
-                    <button type="button" class="ka-btn sm" style="height: 25px; padding: 0 10px; font-size: 11px" @click.stop="applyPromptToImage(item)">做同款</button>
+                    <button
+                      type="button"
+                      class="ka-btn sm"
+                      style="height: 25px; padding: 0 10px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px"
+                      @click.stop="onPromptCardAction(item)"
+                    >
+                      <Icon v-if="!item.prompt" icon="lucide:lock" width="11" height="11" />
+                      <span>{{ item.prompt ? '做同款' : '解锁同款' }}</span>
+                    </button>
                   </div>
                 </article>
               </div>
@@ -2070,6 +2228,15 @@
                 </div>
 
                 <CustomSelect
+                  v-model="galleryProjectFilter"
+                  :options="galleryProjectFilterOptions"
+                  variant="compact"
+                  :searchable="false"
+                  :min-menu-width="160"
+                  @update:model-value="resetGallery(1)"
+                />
+
+                <CustomSelect
                   v-model="gallerySort"
                   :options="gallerySortOptions"
                   variant="compact"
@@ -2097,6 +2264,15 @@
                     @click.stop="toggleGalleryItem(item.id)"
                   >
                     <Icon v-if="isGallerySelected(item.id)" icon="lucide:check" width="13" height="13" />
+                  </button>
+                  <button
+                    type="button"
+                    class="ka-card-star-btn"
+                    :class="{ 'is-starred': Boolean(item.starred) }"
+                    :title="item.starred ? '取消星标常用' : '设为星标常用'"
+                    @click.stop="toggleStarAsset(item)"
+                  >
+                    <Icon :icon="item.starred ? 'lucide:star-filled' : 'lucide:star'" width="13" height="13" />
                   </button>
                   <video v-if="item.media_type === 'video'" :src="item.url" muted loop playsinline preload="auto" style="width: 100%; height: 100%; object-fit: cover" @loadeddata="primeVideoThumb" @mouseenter="($event.target as HTMLVideoElement).play()" @mouseleave="($event.target as HTMLVideoElement).pause()"></video>
                   <img v-else :src="item.url" :alt="item.name" loading="lazy" style="width: 100%; height: 100%; object-fit: cover" />
@@ -2184,6 +2360,20 @@
       @run-update="runOneClickUpdate"
     />
 
+    <CanvasComposerModal
+      :open="canvasComposerOpen"
+      :active-project-id="activeProjectId"
+      :folders="projectFolders"
+      :assets="allMediaAssets"
+      :initial-assets="canvasInitialAssets"
+      :initial-ratio="canvasInitialRatio"
+      @close="canvasComposerOpen = false"
+      @apply-image="onCanvasApplyToImage"
+      @apply-video="onCanvasApplyToVideo"
+      @save-gallery="onCanvasSaveGallery"
+      @send-kl-canvas="onCanvasSendToKlCanvas"
+    />
+
     <!-- Lightbox Media Viewer -->
     <Transition name="ka-dialog">
       <div v-if="selectedImage" class="ka-backdrop" @mousedown.self="closeImageViewer">
@@ -2225,6 +2415,29 @@
                 :class="{ 'is-code': selectedPromptView.isStructured }"
                 v-html="selectedPromptView.html"
               ></div>
+            </div>
+
+            <div v-else-if="imageViewerSource === 'prompt'" class="ka-field">
+              <div class="ka-label">
+                <span>云端加密提示词</span>
+                <span class="ka-pill">按密钥对话计费</span>
+              </div>
+              <div style="padding: 11px 12px; border-radius: 10px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.55">
+                {{ (selectedImage as any).prompt_teaser || '该灵感卡片的完整提示词加密托管于服务端，点击下方按钮即可通过当前 API 密钥解锁或按你的想法定制同款提示词。' }}
+              </div>
+            </div>
+
+            <div v-if="imageViewerSource === 'prompt'" class="ka-field">
+              <div class="ka-label">
+                <span>AI 同款主体/细节改写（选填）</span>
+              </div>
+              <input
+                v-model="promptViewerTwist"
+                type="text"
+                class="ka-input"
+                placeholder="留空直接解锁原卡提示词；或输入如：把主角换成戴眼镜的小恐龙…"
+                @keydown.enter.prevent="unlockOrAdaptViewerPrompt"
+              />
             </div>
 
             <div v-if="selectedImage.references?.length" class="ka-field">
@@ -2274,11 +2487,35 @@
                     <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToVideo(selectedImage)">
                       <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
                     </button>
+                    <button type="button" class="ka-btn" style="flex: 1" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
+                      <Icon icon="lucide:paintbrush" width="14" height="14" />画布精修
+                    </button>
+                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToKlCanvas(selectedImage)">
+                      <Icon icon="lucide:external-link" width="14" height="14" />KL 画布
+                    </button>
                   </div>
                 </template>
-                <button v-else type="button" class="ka-btn primary" @click="applyPromptFromViewer()">
-                  <Icon icon="lucide:sparkles" width="14" height="14" />带入提示词与参考图做同款
-                </button>
+                <template v-else>
+                  <button
+                    v-if="!selectedImage.prompt || promptViewerTwist.trim()"
+                    type="button"
+                    class="ka-btn primary"
+                    :disabled="promptUnlockBusy"
+                    @click="unlockOrAdaptViewerPrompt"
+                  >
+                    <Icon :icon="promptUnlockBusy ? 'lucide:loader-circle' : 'lucide:lock'" :class="{ spin: promptUnlockBusy }" width="14" height="14" />
+                    <span>{{ promptUnlockBusy ? '正在调用密钥解锁生成…' : (promptViewerTwist.trim() ? '调用密钥 AI 改写同款提示词' : '调用密钥解锁完整提示词') }}</span>
+                  </button>
+                  <button
+                    v-if="selectedImage.prompt"
+                    type="button"
+                    class="ka-btn"
+                    :class="{ primary: !promptViewerTwist.trim() }"
+                    @click="applyPromptFromViewer()"
+                  >
+                    <Icon icon="lucide:sparkles" width="14" height="14" />带入提示词与参考图做同款
+                  </button>
+                </template>
               </template>
               <template v-else-if="imageViewerSource === 'gallery'">
                 <button type="button" class="ka-btn primary" @click="sendVideoAssetToWorkbench(selectedImage, 'extend')">
@@ -2528,7 +2765,9 @@ import { Icon } from '@iconify/vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import packageInfo from '../package.json'
 import AgentInspector, { type InspectorEntry } from './components/AgentInspector.vue'
+import CanvasComposerModal from './components/CanvasComposerModal.vue'
 import CustomSelect, { type SelectOption } from './components/CustomSelect.vue'
+import ProjectFolderPopover, { type ProjectFolderItem } from './components/ProjectFolderPopover.vue'
 import SegmentedTabs, { type TabOption } from './components/SegmentedTabs.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import StageHistoryPopover, { type HistoryRecordItem } from './components/StageHistoryPopover.vue'
@@ -2573,8 +2812,11 @@ type Prompt = {
   id: string
   title: string
   prompt: string
+  prompt_teaser?: string
+  locked?: boolean
   preview?: string
   category?: string
+  sub_category?: string
   source_id?: string
   source_name?: string
   image_model?: string
@@ -2585,6 +2827,7 @@ type SavedReferenceItem = { id: string; name: string; url: string }
 type JobSummary = {
   id: string
   media_type?: 'image' | 'video'
+  project_id?: string
   name: string
   status: string
   created_at: string
@@ -2607,6 +2850,10 @@ type JobSummary = {
 type GalleryItem = {
   id: string
   media_type?: 'image' | 'video'
+  project_id?: string
+  starred?: boolean
+  prompt_teaser?: string
+  locked?: boolean
   name: string
   bytes: number
   created_at: string
@@ -3051,10 +3298,64 @@ const syncedCounts = computed(() => ({
   chat: testedChatModels.value.length || editingConnection.value?.chat_models?.length || 0,
 }))
 
-const imageHistoryItems = computed(() => jobHistory.value.filter((item) => item.media_type !== 'video'))
-const videoHistoryItems = computed(() => jobHistory.value.filter((item) => item.media_type === 'video'))
-const boardImageAssets = computed(() => boardAssets.value.filter((item) => item.media_type !== 'video'))
-const boardVideoAssets = computed(() => boardAssets.value.filter((item) => item.media_type === 'video'))
+// Project Folders, Cross-Folder Scope, Built-in Micro-Canvas & Prompt Skill State
+const projectFolders = ref<ProjectFolderItem[]>([{ id: 'default', name: '默认项目', image_count: 0, video_count: 0 }])
+const activeProjectId = ref<string>('default')
+const allMediaAssets = ref<GalleryItem[]>([])
+const refPickerScope = ref<'current' | 'starred' | 'all'>('current')
+const galleryProjectFilter = ref<string>('all')
+
+const canvasComposerOpen = ref(false)
+const canvasInitialAssets = ref<Array<{ url: string; name?: string }>>([])
+const canvasInitialRatio = ref('1:1')
+
+const promptSkillQuery = ref('')
+const promptSkillMedia = ref<'image' | 'video'>('image')
+const promptSkillBusy = ref(false)
+const promptSkillResult = ref<Record<string, any> | null>(null)
+const promptViewerTwist = ref('')
+const promptUnlockBusy = ref(false)
+
+const activeProjectName = computed(() => (
+  projectFolders.value.find((f) => f.id === activeProjectId.value)?.name || '默认项目'
+))
+
+const galleryProjectFilterOptions = computed<SelectOption[]>(() => [
+  { value: 'all', label: '全部文件夹' },
+  { value: '__starred__', label: '星标常用' },
+  ...projectFolders.value.map((f) => ({ value: f.id, label: `文件夹：${f.name}` })),
+])
+
+const imageHistoryItems = computed(() => (
+  jobHistory.value.filter((item) => item.media_type !== 'video' && (item.project_id || 'default') === activeProjectId.value)
+))
+const videoHistoryItems = computed(() => (
+  jobHistory.value.filter((item) => item.media_type === 'video' && (item.project_id || 'default') === activeProjectId.value)
+))
+const allImageAssets = computed(() => allMediaAssets.value.filter((item) => item.media_type !== 'video'))
+const allVideoAssets = computed(() => allMediaAssets.value.filter((item) => item.media_type === 'video'))
+const boardImageAssets = computed(() => (
+  boardAssets.value.filter((item) => item.media_type !== 'video' && (item.project_id || 'default') === activeProjectId.value)
+))
+const boardVideoAssets = computed(() => (
+  boardAssets.value.filter((item) => item.media_type === 'video' && (item.project_id || 'default') === activeProjectId.value)
+))
+const folderFeedImageAssets = computed(() => {
+  const activeBatchIds = new Set(
+    (job.value?.result?.images || []).map((img: any) => String(img?.id || '')).filter(Boolean),
+  )
+  return boardImageAssets.value.filter((item) => !activeBatchIds.has(String(item.id)))
+})
+const scopedPickerImages = computed(() => {
+  if (refPickerScope.value === 'starred') return allImageAssets.value.filter((i) => Boolean(i.starred))
+  if (refPickerScope.value === 'current') return allImageAssets.value.filter((i) => (i.project_id || 'default') === activeProjectId.value)
+  return allImageAssets.value
+})
+const scopedPickerVideos = computed(() => {
+  if (refPickerScope.value === 'starred') return allVideoAssets.value.filter((i) => Boolean(i.starred))
+  if (refPickerScope.value === 'current') return allVideoAssets.value.filter((i) => (i.project_id || 'default') === activeProjectId.value)
+  return allVideoAssets.value
+})
 
 const isAgentRunning = computed(() => (
   sendingAgent.value
@@ -3506,7 +3807,7 @@ const promptColCount = computed(() => {
 })
 
 const balancedBoardColumns = computed(() => (
-  distributeBalancedColumns(boardImageAssets.value, boardColCount.value, (img) => (
+  distributeBalancedColumns(folderFeedImageAssets.value, boardColCount.value, (img) => (
     (img.width && img.height && img.width > 0) ? (img.height / img.width) : 1
   ))
 ))
@@ -4272,6 +4573,7 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media_type: 'video',
+          project_id: activeProjectId.value,
           model: targetModel,
           ...(targetConnId ? { connection_id: targetConnId } : {}),
           prompt: promptText,
@@ -4582,10 +4884,282 @@ async function loadCatalog() {
   } catch {}
 }
 
+async function loadProjects() {
+  try {
+    const snap = await api('/api/projects')
+    if (Array.isArray(snap?.items) && snap.items.length) {
+      projectFolders.value = snap.items
+    }
+    if (snap?.active_project_id) {
+      activeProjectId.value = String(snap.active_project_id)
+    }
+  } catch {}
+}
+
+async function switchProjectFolder(projectId: string) {
+  if (!projectId || projectId === activeProjectId.value) return
+  try {
+    const snap = await api('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'select', id: projectId }),
+    })
+    projectFolders.value = snap.items || projectFolders.value
+    activeProjectId.value = snap.active_project_id || projectId
+    if (!isImageJobRunning.value) job.value = null
+    if (!isVideoJobRunning.value) videoJob.value = null
+    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
+    if (activeView.value === 'gallery') void resetGallery(1)
+    showToast('info', `已切换至项目文件夹「${activeProjectName.value}」`)
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+async function createProjectFolder(name: string) {
+  try {
+    const snap = await api('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', name }),
+    })
+    projectFolders.value = snap.items || projectFolders.value
+    activeProjectId.value = snap.active_project_id || activeProjectId.value
+    if (!isImageJobRunning.value) job.value = null
+    if (!isVideoJobRunning.value) videoJob.value = null
+    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
+    showToast('success', `已创建并切入文件夹「${name}」`)
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+async function renameProjectFolder(payload: { id: string; name: string }) {
+  try {
+    const snap = await api('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'rename', id: payload.id, name: payload.name }),
+    })
+    projectFolders.value = snap.items || projectFolders.value
+    showToast('success', '文件夹已重命名')
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+async function deleteProjectFolder(folder: ProjectFolderItem) {
+  if (folder.id === 'default') return
+  const count = (folder.image_count || 0) + (folder.video_count || 0)
+  const confirmed = await requestConfirmation({
+    title: `移除文件夹「${folder.name}」？`,
+    message: count > 0
+      ? `该文件夹内的 ${count} 件作品不会丢失，将自动移回「默认项目」。`
+      : '该空文件夹将被移除。',
+    confirmLabel: '确认移除',
+    tone: 'neutral',
+  })
+  if (!confirmed) return
+  try {
+    const snap = await api('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', id: folder.id }),
+    })
+    projectFolders.value = snap.items || projectFolders.value
+    activeProjectId.value = snap.active_project_id || 'default'
+    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
+    if (activeView.value === 'gallery') void resetGallery(1)
+    showToast('success', '已移除文件夹，作品已保留')
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+async function toggleStarAsset(asset: Record<string, any>) {
+  const id = String(asset?.id || '').trim()
+  if (!id) return
+  const nextStar = !asset.starred
+  asset.starred = nextStar
+  for (const list of [boardAssets.value, allMediaAssets.value, galleryItems.value]) {
+    const hit = list.find((x) => String(x.id) === id)
+    if (hit) hit.starred = nextStar
+  }
+  try {
+    await api('/api/gallery/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'star', scope: 'ids', ids: [id], starred: nextStar }),
+    })
+    showToast('info', nextStar ? '已加入星标常用（可跨文件夹一键选用）' : '已取消星标')
+  } catch (error: any) {
+    showToast('error', error.message)
+    void loadBoardAssets()
+  }
+}
+
+function openCanvasComposerFromImage() {
+  canvasInitialAssets.value = inputImages.value.map((img) => ({ url: img.previewUrl, name: img.name }))
+  canvasInitialRatio.value = activeImageRatio.value !== 'auto' ? activeImageRatio.value : '1:1'
+  canvasComposerOpen.value = true
+}
+
+function openCanvasComposerFromVideo() {
+  const seeds: Array<{ url: string; name?: string }> = []
+  if (videoReferenceAsset.value?.url) seeds.push({ url: videoReferenceAsset.value.url, name: videoReferenceAsset.value.name })
+  for (const gi of videoRefGalleryImages.value) if (gi.url) seeds.push({ url: gi.url, name: gi.name })
+  for (const lf of videoLocalFiles.value) seeds.push({ url: lf.previewUrl, name: lf.name })
+  canvasInitialAssets.value = seeds
+  canvasInitialRatio.value = videoForm.aspect_ratio || '16:9'
+  canvasComposerOpen.value = true
+}
+
+function openCanvasForAsset(asset: Record<string, any>) {
+  if (!asset?.url) return
+  canvasInitialAssets.value = [{ url: String(asset.url), name: String(asset.name || '作品') }]
+  canvasInitialRatio.value = String(asset.submitted_aspect_ratio || asset.aspect_ratio || (activeImageRatio.value !== 'auto' ? activeImageRatio.value : '1:1'))
+  canvasComposerOpen.value = true
+}
+
+async function onCanvasApplyToImage(payload: { baseFile: File; maskFile: File | null; aspectRatio: string }) {
+  clearInputImages()
+  addInputFiles([payload.baseFile])
+  if (payload.maskFile) {
+    maskFile.value = payload.maskFile
+    maskPreviewUrl.value = URL.createObjectURL(payload.maskFile)
+    if (!isGptImageModel(form.model)) {
+      const gptOpt = imageModelSelectOptions.value.find((o) => isGptImageModel(o.label))
+      if (gptOpt) {
+        form.connection_id = gptOpt.groupId || form.connection_id
+        form.model = gptOpt.label
+        normalizeModel()
+      }
+    }
+  }
+  if (IMAGE_RATIOS.includes(payload.aspectRatio as ImageRatio)) {
+    applyQuickRatio(payload.aspectRatio as ImageRatio)
+  }
+  canvasComposerOpen.value = false
+  mobileStudioPane.value = 'controls'
+  if (activeView.value !== 'create') await switchView('create')
+  showToast('success', payload.maskFile ? '已带入构图底图与局部重绘透明蒙版' : '已将画布构图带入生图参考')
+}
+
+async function onCanvasApplyToVideo(payload: { baseFile: File; aspectRatio: string }) {
+  videoReferenceAsset.value = null
+  videoRefGalleryImages.value = []
+  clearVideoLocalFile()
+  videoLocalFiles.value = [{
+    id: `canvas-${Date.now()}`,
+    name: payload.baseFile.name,
+    file: payload.baseFile,
+    previewUrl: URL.createObjectURL(payload.baseFile),
+  }]
+  if (currentVideoSpec.value.ratios.includes(payload.aspectRatio)) {
+    videoForm.aspect_ratio = payload.aspectRatio
+  }
+  canvasComposerOpen.value = false
+  mobileStudioPane.value = 'controls'
+  if (activeView.value !== 'video') await switchView('video')
+  showToast('success', '已将画布构图设为视频首帧')
+}
+
+async function onCanvasSaveGallery(payload: { dataUrl: string; name: string }) {
+  try {
+    await api('/api/gallery/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_url: payload.dataUrl, name: payload.name, project_id: activeProjectId.value }),
+    })
+    await Promise.all([loadBoardAssets(), loadProjects(), loadStorage()])
+    showToast('success', `已存入文件夹「${activeProjectName.value}」`)
+  } catch (error: any) {
+    showToast('error', error.message)
+  }
+}
+
+async function dispatchBlobToKlCanvas(blob: Blob | null, metaList: Array<Record<string, any>>) {
+  let copiedClipboard = false
+  if (blob && blob.type === 'image/png' && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      copiedClipboard = true
+    } catch {}
+  }
+  const targetOrigin = 'https://space.klong.lat'
+  const url = `${targetOrigin}/space?from=klong-studio&project=${encodeURIComponent(activeProjectName.value)}`
+  const win = window.open(url, '_blank')
+  if (win) {
+    const msg = {
+      type: 'klong-studio:import-assets',
+      version: 1,
+      project_name: activeProjectName.value,
+      assets: metaList,
+    }
+    for (const delay of [900, 2000, 3500]) {
+      window.setTimeout(() => {
+        try { win.postMessage(msg, targetOrigin) } catch {}
+      }, delay)
+    }
+  }
+  showToast(
+    'success',
+    copiedClipboard
+      ? '已打开 KL 无限画布并将原图写入剪贴板（进画布可直接 Cmd/Ctrl+V 粘贴节点）'
+      : '已打开 space.klong.lat KL 无限画布并发送项目素材同步信号',
+  )
+}
+
+async function onCanvasSendToKlCanvas(payload: { blob: Blob; dataUrl: string; name: string }) {
+  await dispatchBlobToKlCanvas(payload.blob, [{ name: payload.name, mime_type: 'image/png', blob: payload.blob }])
+}
+
+async function sendAssetToKlCanvas(asset: Record<string, any>) {
+  let pngBlob: Blob | null = null
+  try {
+    if (asset?.url && asset.media_type !== 'video') {
+      const res = await fetch(String(asset.url))
+      const rawBlob = await res.blob()
+      if (rawBlob.type === 'image/png') {
+        pngBlob = rawBlob
+      } else {
+        const bmp = await createImageBitmap(rawBlob)
+        const c = document.createElement('canvas')
+        c.width = bmp.width
+        c.height = bmp.height
+        c.getContext('2d')?.drawImage(bmp, 0, 0)
+        pngBlob = await new Promise<Blob | null>((r) => c.toBlob((b) => r(b), 'image/png'))
+      }
+    }
+  } catch {}
+  await dispatchBlobToKlCanvas(pngBlob, [{
+    id: asset?.id,
+    name: asset?.name || '作品',
+    media_type: asset?.media_type || 'image',
+    remote_url: asset?.remote_url || '',
+    prompt: asset?.prompt || '',
+    blob: pngBlob,
+  }])
+}
+
+async function sendCurrentFolderToKlCanvas() {
+  const latestImg = (job.value?.result?.images?.[0]?.url ? job.value.result.images[0] : null) || boardImageAssets.value[0] || allImageAssets.value[0]
+  if (latestImg) {
+    await sendAssetToKlCanvas(latestImg)
+  } else {
+    await dispatchBlobToKlCanvas(null, [])
+  }
+}
+
 async function loadBoardAssets() {
   try {
-    const page = await api('/api/gallery?offset=0&limit=24&sort=created_desc&media_type=all')
-    boardAssets.value = page.items || []
+    const [folderPage, globalPage] = await Promise.all([
+      api(`/api/gallery?offset=0&limit=48&sort=created_desc&media_type=all&project_id=${encodeURIComponent(activeProjectId.value)}`),
+      api('/api/gallery?offset=0&limit=60&sort=created_desc&media_type=all&project_id=all'),
+    ])
+    boardAssets.value = folderPage.items || []
+    allMediaAssets.value = globalPage.items || []
+    void loadProjects()
   } catch {}
 }
 
@@ -5296,6 +5870,7 @@ async function createJob() {
       body: JSON.stringify({
         ...form,
         media_type: 'image',
+        project_id: activeProjectId.value,
         aspect_ratio: (isGeminiModel.value || !form.size) ? form.aspect_ratio : '',
         image_size: (isGeminiModel.value || !form.size) ? form.image_size : '',
         submitted_aspect_ratio: activeImageRatio.value,
@@ -5549,6 +6124,7 @@ async function createVideoJob() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media_type: 'video',
+          project_id: activeProjectId.value,
           ...(videoForm.connection_id ? { connection_id: videoForm.connection_id } : {}),
           model: videoForm.model,
           prompt: videoForm.prompt,
@@ -6087,7 +6663,7 @@ async function pollJob(jobId: string, pollErrors = 0) {
       return
     }
     pollingJobIds.delete(jobId)
-    void Promise.all([loadBoardAssets(), loadStorage(), loadJobHistory(true)])
+    void Promise.all([loadBoardAssets(), loadProjects(), loadStorage(), loadJobHistory(true)])
     if (activeView.value === 'gallery') void resetGallery()
   } catch {
     if (pollErrors < 3) {
@@ -6252,6 +6828,7 @@ function summaryFromJob(value: Job): JobSummary {
     concurrency: Number(value.concurrency) || 1,
     succeeded: Number(value.result?.succeeded ?? value.result?.images?.length ?? 0),
     failed: Number(value.result?.failed ?? value.result?.failures?.length ?? 0),
+    project_id: value.project_id || activeProjectId.value || 'default',
     thumbnail_url: firstImg?.url || '',
     video_url: firstVid?.url || '',
     error: String(value.error || '').slice(0, 240),
@@ -6364,10 +6941,105 @@ async function refreshAll() {
 }
 
 function applyPromptToImage(item: Prompt) {
+  if (!item.prompt) {
+    openPromptDetail(item)
+    return
+  }
   form.prompt = item.prompt
   form.filename = item.title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'generated'
   mobileStudioPane.value = 'controls'
   void switchView('create')
+}
+
+function onPromptCardAction(item: Prompt) {
+  if (item.prompt) {
+    applyPromptToImage(item)
+  } else {
+    openPromptDetail(item)
+  }
+}
+
+async function runPromptVaultSearch() {
+  const q = promptSkillQuery.value.trim()
+  if (!q || promptSkillBusy.value) return
+  if (!hasAnyReadyKey.value) {
+    openSettings('connections')
+    showToast('warning', '请先配置 API 密钥后再调用云端加密词库')
+    return
+  }
+  try {
+    promptSkillBusy.value = true
+    const res = await api('/api/library/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: q,
+        media_type: promptSkillMedia.value,
+        ...(agentConnectionId.value ? { connection_id: agentConnectionId.value } : {}),
+      }),
+    })
+    promptSkillResult.value = res
+    showToast('success', `已通过 ${res.model_used || 'klong-prompt-pro'} 生成专业提示词`)
+  } catch (error: any) {
+    showToast('error', error.message)
+  } finally {
+    promptSkillBusy.value = false
+  }
+}
+
+function applyCraftedPromptToImage(res: Record<string, any>) {
+  if (!res?.prompt) return
+  form.prompt = String(res.prompt)
+  if (res.aspect_ratio && IMAGE_RATIOS.includes(res.aspect_ratio as ImageRatio)) {
+    applyQuickRatio(res.aspect_ratio as ImageRatio)
+  }
+  mobileStudioPane.value = 'controls'
+  void switchView('create')
+}
+
+function applyCraftedPromptToVideo(promptText: string) {
+  if (!promptText) return
+  videoForm.prompt = String(promptText)
+  mobileStudioPane.value = 'controls'
+  void switchView('video')
+}
+
+async function unlockOrAdaptViewerPrompt() {
+  const current = selectedImage.value
+  if (!current || promptUnlockBusy.value) return
+  if (!hasAnyReadyKey.value) {
+    openSettings('connections')
+    showToast('warning', '请先配置 API 密钥后再解锁加密提示词')
+    return
+  }
+  try {
+    promptUnlockBusy.value = true
+    const res = await api('/api/library/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        item_id: current.id,
+        custom_twist: promptViewerTwist.value.trim(),
+        media_type: 'image',
+        ...(agentConnectionId.value ? { connection_id: agentConnectionId.value } : {}),
+      }),
+    })
+    current.prompt = res.prompt
+    current.locked = false
+    if (!promptViewerTwist.value.trim()) {
+      const card = prompts.value.find((p) => p.id === current.id)
+      if (card) {
+        card.prompt = res.prompt
+        card.locked = false
+      }
+    }
+    promptViewerTwist.value = ''
+    showToast('success', res.cached ? '已从本地解锁缓存恢复（免重复扣费）' : '已调用密钥解锁完整提示词')
+  } catch (error: any) {
+    showToast('error', error.message)
+  } finally {
+    promptUnlockBusy.value = false
+  }
 }
 
 async function applyPromptFromViewer() {
@@ -6384,12 +7056,20 @@ async function applyPromptFromViewer() {
 
 function openPromptDetail(item: Prompt) {
   const url = preview(item)
-  if (!url) {
-    applyPromptToImage(item)
-    return
-  }
+  promptViewerTwist.value = ''
   imageViewerSource.value = 'prompt'
-  selectedImage.value = { id: item.id, media_type: 'image', name: item.title, bytes: 0, created_at: '', url, prompt: item.prompt, model: item.image_model }
+  selectedImage.value = {
+    id: item.id,
+    media_type: 'image',
+    name: item.title,
+    bytes: 0,
+    created_at: '',
+    url: url || '',
+    prompt: item.prompt || '',
+    prompt_teaser: item.prompt_teaser || '',
+    locked: !item.prompt,
+    model: item.image_model,
+  }
 }
 
 // Gallery
@@ -6403,6 +7083,11 @@ async function requestGalleryPage(pageNumber: number, version: number) {
     sort: gallerySort.value,
     media_type: galleryMediaType.value,
   })
+  if (galleryProjectFilter.value === '__starred__') {
+    params.set('starred', '1')
+  } else if (galleryProjectFilter.value && galleryProjectFilter.value !== 'all') {
+    params.set('project_id', galleryProjectFilter.value)
+  }
   if (galleryKeyword.value.trim()) params.set('keyword', galleryKeyword.value.trim())
   try {
     const page = await api(`/api/gallery?${params.toString()}`)
@@ -6666,6 +7351,7 @@ function onPasteImages(event: ClipboardEvent) {
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (confirmation.value) resolveConfirmation(false)
+  else if (canvasComposerOpen.value) canvasComposerOpen.value = false
   else if (connectionOpen.value) closeConnection()
   else if (selectedImage.value) closeImageViewer()
 }
@@ -6703,7 +7389,7 @@ onMounted(async () => {
     }
   }, 1000)
   await getRuntime()
-  await Promise.all([loadSettings(), loadStorage(), loadCatalog()])
+  await Promise.all([loadSettings(), loadStorage(), loadCatalog(), loadProjects()])
   await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
   await loadLibrary()
   await resetPrompts()

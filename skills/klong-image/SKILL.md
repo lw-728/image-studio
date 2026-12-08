@@ -101,3 +101,26 @@ python3 <skill-dir>/scripts/generate_video.py \
 ```
 
 脚本会在 `stderr` 实时汇报排队与渲染进度，完成后在 `stdout` 输出结构化任务 JSON 并将 `.mp4` 归档至共享作品目录。
+
+---
+
+## 4. 云端加密提示词库检索与同款改写 (`scripts/prompt_skill.py`)
+
+全量高分提示词库已通过 AES-256-GCM 加密托管于云端服务端，通过标准对话计费模型 `klong-prompt-pro`（`POST /v1/chat/completions`）按当前配置的 `KLONG_API_KEY` 鉴权并扣减额度：
+
+```bash
+# 按创作主题检索并合成专业生图提示词
+python3 <skill-dir>/scripts/prompt_skill.py \
+  --query "3D 毛绒盲盒小恐龙，柔和摄影棚布光，多角度表情包" \
+  --media image
+
+# 生成专业视频镜头运动与光影提示词
+python3 <skill-dir>/scripts/prompt_skill.py \
+  --query "赛博朋克雨夜霓虹街头滑板少年一镜到底跟拍" \
+  --media video
+
+# 解锁指定灵感橱窗卡片并在原风格基础上定制改写主体
+python3 <skill-dir>/scripts/prompt_skill.py \
+  --unlock "banana-prompt-quicker:c52427c7a1ca20a8" \
+  --twist "将海报主角替换为透明机械质感的小恐龙"
+```
