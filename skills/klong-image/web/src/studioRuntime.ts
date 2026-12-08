@@ -129,7 +129,7 @@ const DB_VERSION = 2
 const DEFAULT_BASE_URL = 'https://api.klong.lat'
 const DEFAULT_MODEL = 'gpt-image-2'
 const MAX_INPUT_IMAGES = 16
-const MAX_INPUT_BYTES = 20 * 1024 * 1024
+const MAX_INPUT_BYTES = 30 * 1024 * 1024
 const INPUT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const PROMPT_REGISTRY_BASE = 'https://raw.githubusercontent.com/yukkcat/image-prompts/main/dist'
 const PROMPT_REGISTRY_MANIFEST_MAX_BYTES = 128 * 1024
@@ -157,6 +157,34 @@ function nowIso() {
 
 function randomId() {
   return crypto.randomUUID().replaceAll('-', '')
+}
+
+interface EphemeralMediaEntry {
+  blob: Blob
+  filename: string
+  createdAt: number
+}
+
+const EPHEMERAL_MEDIA_TTL_MS = 30 * 60 * 1000
+const ephemeralMediaStore = new Map<string, EphemeralMediaEntry>()
+
+export function registerEphemeralMediaBlob(blob: Blob, filename = ''): string {
+  const now = Date.now()
+  for (const [key, item] of ephemeralMediaStore.entries()) {
+    if (now - item.createdAt > EPHEMERAL_MEDIA_TTL_MS) ephemeralMediaStore.delete(key)
+  }
+  const fallbackName = blob instanceof File && blob.name ? blob.name : 'media.bin'
+  const safeName = String(filename || fallbackName).trim().replace(/[^A-Za-z0-9._\-\u4e00-\u9fa5]/g, '_') || 'media.bin'
+  const token = `blob-ref:${randomId()}`
+  ephemeralMediaStore.set(token, { blob, filename: safeName, createdAt: now })
+  return token
+}
+
+export function releaseEphemeralMediaRefs(values: Iterable<unknown>) {
+  for (const val of values) {
+    const token = String(val || '').trim()
+    if (token.startsWith('blob-ref:')) ephemeralMediaStore.delete(token)
+  }
 }
 
 export function deriveSmartJobTitle(prompt: unknown, customFilename: unknown = '', mediaType: 'image' | 'video' = 'image'): string {
@@ -2220,6 +2248,11 @@ class BrowserRuntime implements StudioRuntime {
 
   private parseDataUrlBlob(value: string, fallbackPrefix = 'item'): { blob: Blob; filename: string } | null {
     const raw = String(value || '').trim()
+    if (raw.startsWith('blob-ref:')) {
+      const hit = ephemeralMediaStore.get(raw)
+      if (!hit) throw new Error('本地媒体文件句柄已失效，请重新选择文件后提交')
+      return { blob: hit.blob, filename: hit.filename || `${fallbackPrefix}.bin` }
+    }
     const match = raw.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([\s\S]+)$/i)
     if (!match) return null
     const mime = match[1].toLowerCase()
@@ -2262,8 +2295,11 @@ class BrowserRuntime implements StudioRuntime {
     seed?: number | null
   }): Promise<FormData | null> {
     const allRefs = [...opts.refImages, ...opts.refVideos, ...opts.refAudios, ...(opts.lastFrame ? [opts.lastFrame] : [])]
-    const hasBinaryDataUrl = allRefs.some((v) => String(v || '').trim().toLowerCase().startsWith('data:'))
-    if (!hasBinaryDataUrl) return null
+    const hasBinaryMedia = allRefs.some((v) => {
+      const s = String(v || '').trim().toLowerCase()
+      return s.startsWith('data:') || s.startsWith('blob-ref:')
+    })
+    if (!hasBinaryMedia) return null
 
     const lowerModel = String(opts.model || '').toLowerCase()
     const isSeedance = lowerModel.startsWith('seedance')
@@ -2375,10 +2411,12 @@ class BrowserRuntime implements StudioRuntime {
     const spec = videoModelSpec(model)
     const prompt = String(payload.prompt || '').trim()
     let lastFrame = String(payload.last_frame || '').trim()
+    const internalBlobRefs: string[] = []
     if (!lastFrame && payload.last_frame_asset_id) {
       const lfAsset = await this.db.get('images', String(payload.last_frame_asset_id)) as StoredImage | undefined
       if (lfAsset?.blob) {
-        lastFrame = await this.blobToDataUrl(lfAsset.blob)
+        lastFrame = registerEphemeralMediaBlob(lfAsset.blob, lfAsset.name || 'last-frame.png')
+        internalBlobRefs.push(lastFrame)
       } else if (lfAsset?.remote_url) {
         lastFrame = lfAsset.remote_url
       }
@@ -2390,7 +2428,9 @@ class BrowserRuntime implements StudioRuntime {
         if (!asset) continue
         if (asset.media_type === 'video') continue
         if (asset.blob) {
-          refs.push(await this.blobToDataUrl(asset.blob))
+          const refToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-image.png')
+          internalBlobRefs.push(refToken)
+          refs.push(refToken)
         } else if (asset.remote_url) {
           refs.push(asset.remote_url)
         }
@@ -2402,7 +2442,9 @@ class BrowserRuntime implements StudioRuntime {
         const asset = await this.db.get('images', String(id)) as StoredImage | undefined
         if (!asset || asset.media_type !== 'video') continue
         if (asset.blob) {
-          refVideos.push(await this.blobToDataUrl(asset.blob))
+          const vidToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-video.mp4')
+          internalBlobRefs.push(vidToken)
+          refVideos.push(vidToken)
         } else if (asset.remote_url) {
           refVideos.push(asset.remote_url)
         }
@@ -2431,24 +2473,33 @@ class BrowserRuntime implements StudioRuntime {
       ? parsedSeed
       : null
 
-    // Validate request payload upfront before creating job record
-    const built = this.buildVideoSubmitBody({
-      model,
-      prompt,
-      seconds,
-      resolution: normalizedRes,
-      aspectRatio,
-      taskMode,
-      refImages: refs,
-      refVideos,
-      refAudios,
-      lastFrame,
-      grokRefMode,
-      style: h3Style,
-      seed: seedVal,
-    })
-
-    const { connection, apiKey } = await this.resolveConnection(payload.connection_id, model)
+    let built: { body: Record<string, any>; effectiveRes: string; effectiveMode: string }
+    let connection: StoredConnection
+    let apiKey: string
+    try {
+      // Validate request payload upfront before creating job record
+      built = this.buildVideoSubmitBody({
+        model,
+        prompt,
+        seconds,
+        resolution: normalizedRes,
+        aspectRatio,
+        taskMode,
+        refImages: refs,
+        refVideos,
+        refAudios,
+        lastFrame,
+        grokRefMode,
+        style: h3Style,
+        seed: seedVal,
+      })
+      const resolved = await this.resolveConnection(payload.connection_id, model)
+      connection = resolved.connection
+      apiKey = resolved.apiKey
+    } catch (err) {
+      releaseEphemeralMediaRefs(internalBlobRefs)
+      throw err
+    }
     const createdAt = nowIso()
     const job: Record<string, any> = {
       id: randomId().slice(0, 16),
@@ -2524,15 +2575,27 @@ class BrowserRuntime implements StudioRuntime {
     job.started_at = nowIso()
     await this.db.put('jobs', job)
     try {
-      const formBody = multipartOpts ? await this.tryBuildVideoMultipartFormData(multipartOpts) : null
-      const submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
-        method: 'POST',
-        headers: formBody
-          ? authHeaders(connection.base_url, apiKey)
-          : authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
-        body: formBody || JSON.stringify(submitBody),
-        ...(isPresetProxyUrl(connection.base_url) ? { credentials: 'same-origin' as RequestCredentials } : { credentials: 'omit' as RequestCredentials }),
-      })
+      let submitRes: Response
+      try {
+        const formBody = multipartOpts ? await this.tryBuildVideoMultipartFormData(multipartOpts) : null
+        submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
+          method: 'POST',
+          headers: formBody
+            ? authHeaders(connection.base_url, apiKey)
+            : authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+          body: formBody || JSON.stringify(submitBody),
+          ...(isPresetProxyUrl(connection.base_url) ? { credentials: 'same-origin' as RequestCredentials } : { credentials: 'omit' as RequestCredentials }),
+        })
+      } finally {
+        if (multipartOpts) {
+          releaseEphemeralMediaRefs([
+            ...multipartOpts.refImages,
+            ...multipartOpts.refVideos,
+            ...multipartOpts.refAudios,
+            multipartOpts.lastFrame,
+          ])
+        }
+      }
       if (!submitRes.ok) throw await responseError(submitRes)
       let state = await submitRes.json()
       const taskId = String(state?.id || state?.task_id || state?.data?.id || '')

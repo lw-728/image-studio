@@ -27,9 +27,9 @@ from pricing_catalog import video_model_spec
 DEFAULT_VIDEO_MODEL = "seedance2.5"
 MAX_VIDEO_BYTES = 512 * 1024 * 1024
 MAX_UPLOAD_IMAGE_BYTES = 30 * 1024 * 1024
-MAX_UPLOAD_VIDEO_BYTES = 100 * 1024 * 1024
-MAX_UPLOAD_AUDIO_BYTES = 20 * 1024 * 1024
-MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024
+MAX_UPLOAD_VIDEO_BYTES = 256 * 1024 * 1024
+MAX_UPLOAD_AUDIO_BYTES = 30 * 1024 * 1024
+MAX_UPLOAD_TOTAL_BYTES = 480 * 1024 * 1024
 USER_AGENT = "klong-studio-video/1.2"
 DEFAULT_OUTPUT_DIR = Path(resolve_output_directory()["path"])
 TERMINAL_SUCCESS = {"completed", "succeeded", "success", "done", "finished"}

@@ -1398,7 +1398,7 @@
                     v-if="totalVideoRefVideos < 1"
                     type="button"
                     class="ka-ref-dash"
-                    title="上传本地原视频 (.mp4 / .mov / .webm，上限 100MB)"
+                    title="上传本地原视频 (.mp4 / .mov / .webm，上限 256MB)"
                     @click="videoRefVideoInput?.click()"
                   >
                     <Icon icon="lucide:video" width="17" height="17" />
@@ -1599,7 +1599,7 @@
                     v-if="totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs"
                     type="button"
                     class="ka-ref-dash"
-                    :title="`上传本地参考视频 (.mp4 / .mov / .webm，单段上限 100MB，最多 ${maxVideoRefVideos} 段)`"
+                    :title="`上传本地参考视频 (.mp4 / .mov / .webm，单段上限 256MB，最多 ${maxVideoRefVideos} 段)`"
                     @click="videoRefVideoInput?.click()"
                   >
                     <Icon icon="lucide:video" width="17" height="17" />
@@ -1683,7 +1683,7 @@
                     type="button"
                     class="ka-btn sm"
                     style="height: 28px; font-size: 12px"
-                    :title="`上传本地参考音频 (.mp3 / .wav / .m4a，单段上限 20MB，最多 ${maxVideoRefAudios} 段)`"
+                    :title="`上传本地参考音频 (.mp3 / .wav / .m4a，单段上限 30MB，最多 ${maxVideoRefAudios} 段)`"
                     @click="videoRefAudioInput?.click()"
                   >
                     <Icon icon="lucide:music" width="13" height="13" />
@@ -2556,7 +2556,14 @@ import {
   type ImageRatio,
   type ImageResolution,
 } from './imageSizes'
-import { createStudioRuntime, deriveSmartJobTitle, type RuntimeMode, type StudioRuntime } from './studioRuntime'
+import {
+  createStudioRuntime,
+  deriveSmartJobTitle,
+  registerEphemeralMediaBlob,
+  releaseEphemeralMediaRefs,
+  type RuntimeMode,
+  type StudioRuntime,
+} from './studioRuntime'
 import { extractActiveThinkingHeadline, renderMarkdownHtml, renderPromptPreviewHtml, renderThinkingHtml } from './markdown'
 import { compareVersions, fetchLatestStudioVersion } from './updateChecker'
 
@@ -2650,7 +2657,10 @@ type ConfirmationOptions = {
 
 const PAGE_SIZE = 28
 const MAX_INPUT_IMAGES = 16
-const MAX_INPUT_BYTES = 20 * 1024 * 1024
+const MAX_INPUT_BYTES = 30 * 1024 * 1024
+const MAX_VIDEO_REF_BYTES = 256 * 1024 * 1024
+const MAX_AUDIO_REF_BYTES = 30 * 1024 * 1024
+const MAX_TOTAL_UPLOAD_BYTES = 480 * 1024 * 1024
 const INPUT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const appVersion = packageInfo.version
 const updateCheckUrl = 'https://api.github.com/repos/yukkcat/klong-studio/tags?per_page=20'
@@ -4999,8 +5009,8 @@ function onVideoRefVideoPick(event: Event) {
   const cap = singleOnly ? 1 : maxVideoRefVideos.value
   const room = Math.max(0, Math.min(cap - totalVideoRefVideos.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
   for (const f of files.slice(0, room)) {
-    if (f.size > 100 * 1024 * 1024) {
-      showToast('warning', `视频 ${f.name} 超过 100MB 上限，已跳过`)
+    if (f.size > MAX_VIDEO_REF_BYTES) {
+      showToast('warning', `视频 ${f.name} 超过 256MB 上限，已跳过`)
       continue
     }
     videoRefVideos.value.push({
@@ -5078,8 +5088,8 @@ function onVideoRefAudioPick(event: Event) {
   if (!files.length) return
   const room = Math.max(0, Math.min(maxVideoRefAudios.value - totalVideoRefAudios.value, maxTotalVideoRefs.value - totalVideoAllRefs.value))
   for (const f of files.slice(0, room)) {
-    if (f.size > 20 * 1024 * 1024) {
-      showToast('warning', `音频 ${f.name} 超过 20MB 上限，已跳过`)
+    if (f.size > MAX_AUDIO_REF_BYTES) {
+      showToast('warning', `音频 ${f.name} 超过 30MB 上限，已跳过`)
       continue
     }
     videoRefAudios.value.push({
@@ -5454,88 +5464,121 @@ async function createVideoJob() {
       showToast('warning', '视频编辑与续拍延长模式必须选入 1 段原视频')
       return
     }
-    videoSubmitting.value = true
 
-    const refs: string[] = []
-    const assetIds: string[] = []
+    let totalLocalUploadBytes = 0
     if (!editOrExtend) {
-      for (const vf of videoLocalFiles.value) {
-        refs.push(await fileData(vf.file))
-      }
-      for (const u of videoRefImageUrls.value) {
-        if (u.trim()) refs.push(u.trim())
-      }
-      if (!refs.length && videoForm.reference_url.trim()) refs.push(videoForm.reference_url.trim())
-      if (videoReferenceAsset.value?.id) assetIds.push(String(videoReferenceAsset.value.id))
-      for (const gi of videoRefGalleryImages.value) {
-        if (gi?.id && !assetIds.includes(String(gi.id))) assetIds.push(String(gi.id))
-      }
+      for (const vf of videoLocalFiles.value) totalLocalUploadBytes += vf.file.size
     }
-
-    const refVideos: string[] = []
-    const refVideoAssetIds: string[] = []
     if (editOrExtend || spec.supports_reference_videos) {
-      for (const lv of videoRefVideos.value) {
-        refVideos.push(await fileData(lv.file))
-      }
-      for (const vu of videoRefVideoUrls.value) {
-        if (vu.trim()) refVideos.push(vu.trim())
-      }
-      for (const gv of videoRefGalleryVideos.value) {
-        if (gv?.id) refVideoAssetIds.push(String(gv.id))
-      }
+      for (const lv of videoRefVideos.value) totalLocalUploadBytes += lv.file.size
     }
-
-    const refAudios: string[] = []
     if (!editOrExtend && spec.supports_reference_audios) {
-      for (const la of videoRefAudios.value) {
-        refAudios.push(await fileData(la.file))
-      }
-      for (const au of videoRefAudioUrls.value) {
-        if (au.trim()) refAudios.push(au.trim())
-      }
+      for (const la of videoRefAudios.value) totalLocalUploadBytes += la.file.size
+    }
+    if (!editOrExtend && spec.supports_last_frame && !videoRefVideos.value.length && !videoRefAudios.value.length && videoLastFrameFile.value) {
+      totalLocalUploadBytes += videoLastFrameFile.value.size
+    }
+    if (totalLocalUploadBytes > MAX_TOTAL_UPLOAD_BYTES) {
+      showToast('warning', `单次上传的本地素材总体积不能超过 480MB（当前约 ${(totalLocalUploadBytes / 1024 / 1024).toFixed(1)}MB）`)
+      return
     }
 
-    const lastFrameData = (!editOrExtend && spec.supports_last_frame && !refVideos.length && !refAudios.length && videoLastFrameFile.value)
-      ? await fileData(videoLastFrameFile.value)
-      : ''
+    videoSubmitting.value = true
+    const createdBlobRefs: string[] = []
+    const encodeLocalMedia = async (file: File) => {
+      if (runtimeMode.value === 'browser') {
+        const refToken = registerEphemeralMediaBlob(file, file.name)
+        createdBlobRefs.push(refToken)
+        return refToken
+      }
+      return fileData(file)
+    }
 
-    const seedClean = String(videoForm.seed ?? '').trim()
-    const seedNum = (seedClean !== '' && Number.isInteger(Number(seedClean)) && Number(seedClean) >= 0 && Number(seedClean) <= 2147483647)
-      ? Number(seedClean)
-      : undefined
+    try {
+      const refs: string[] = []
+      const assetIds: string[] = []
+      if (!editOrExtend) {
+        for (const vf of videoLocalFiles.value) {
+          refs.push(await encodeLocalMedia(vf.file))
+        }
+        for (const u of videoRefImageUrls.value) {
+          if (u.trim()) refs.push(u.trim())
+        }
+        if (!refs.length && videoForm.reference_url.trim()) refs.push(videoForm.reference_url.trim())
+        if (videoReferenceAsset.value?.id) assetIds.push(String(videoReferenceAsset.value.id))
+        for (const gi of videoRefGalleryImages.value) {
+          if (gi?.id && !assetIds.includes(String(gi.id))) assetIds.push(String(gi.id))
+        }
+      }
 
-    const created: Job = await api('/api/jobs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        media_type: 'video',
-        ...(videoForm.connection_id ? { connection_id: videoForm.connection_id } : {}),
-        model: videoForm.model,
-        prompt: videoForm.prompt,
-        aspect_ratio: videoForm.aspect_ratio,
-        resolution: videoForm.resolution,
-        seconds: videoForm.seconds,
-        task_mode: videoForm.task_mode,
-        ...(videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' ? { grok_ref_mode: videoForm.grok_ref_mode } : {}),
-        ...(videoForm.model.toLowerCase() === 'minimax-h3' ? { style: Number(videoForm.style) || 1 } : {}),
-        ...(videoForm.model.toLowerCase() === 'minimax-h3' && seedNum !== undefined ? { seed: seedNum } : {}),
-        filename: videoForm.filename,
-        timeout: requestTimeout.value,
-        reference_images: refs,
-        reference_asset_ids: assetIds,
-        ...(refVideos.length ? { reference_videos: refVideos } : {}),
-        ...(refVideoAssetIds.length ? { reference_video_asset_ids: refVideoAssetIds } : {}),
-        ...(refAudios.length ? { reference_audios: refAudios } : {}),
-        ...(lastFrameData ? { last_frame: lastFrameData } : {}),
-      }),
-    })
-    videoJob.value = created
-    videoStartedAt.value = Date.now()
-    videoElapsed.value = 0
-    mobileStudioPane.value = 'stage'
-    upsertJobHistory(created)
-    startPollingJob(created.id)
+      const refVideos: string[] = []
+      const refVideoAssetIds: string[] = []
+      if (editOrExtend || spec.supports_reference_videos) {
+        for (const lv of videoRefVideos.value) {
+          refVideos.push(await encodeLocalMedia(lv.file))
+        }
+        for (const vu of videoRefVideoUrls.value) {
+          if (vu.trim()) refVideos.push(vu.trim())
+        }
+        for (const gv of videoRefGalleryVideos.value) {
+          if (gv?.id) refVideoAssetIds.push(String(gv.id))
+        }
+      }
+
+      const refAudios: string[] = []
+      if (!editOrExtend && spec.supports_reference_audios) {
+        for (const la of videoRefAudios.value) {
+          refAudios.push(await encodeLocalMedia(la.file))
+        }
+        for (const au of videoRefAudioUrls.value) {
+          if (au.trim()) refAudios.push(au.trim())
+        }
+      }
+
+      const lastFrameData = (!editOrExtend && spec.supports_last_frame && !refVideos.length && !refAudios.length && videoLastFrameFile.value)
+        ? await encodeLocalMedia(videoLastFrameFile.value)
+        : ''
+
+      const seedClean = String(videoForm.seed ?? '').trim()
+      const seedNum = (seedClean !== '' && Number.isInteger(Number(seedClean)) && Number(seedClean) >= 0 && Number(seedClean) <= 2147483647)
+        ? Number(seedClean)
+        : undefined
+
+      const created: Job = await api('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media_type: 'video',
+          ...(videoForm.connection_id ? { connection_id: videoForm.connection_id } : {}),
+          model: videoForm.model,
+          prompt: videoForm.prompt,
+          aspect_ratio: videoForm.aspect_ratio,
+          resolution: videoForm.resolution,
+          seconds: videoForm.seconds,
+          task_mode: videoForm.task_mode,
+          ...(videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' ? { grok_ref_mode: videoForm.grok_ref_mode } : {}),
+          ...(videoForm.model.toLowerCase() === 'minimax-h3' ? { style: Number(videoForm.style) || 1 } : {}),
+          ...(videoForm.model.toLowerCase() === 'minimax-h3' && seedNum !== undefined ? { seed: seedNum } : {}),
+          filename: videoForm.filename,
+          timeout: requestTimeout.value,
+          reference_images: refs,
+          reference_asset_ids: assetIds,
+          ...(refVideos.length ? { reference_videos: refVideos } : {}),
+          ...(refVideoAssetIds.length ? { reference_video_asset_ids: refVideoAssetIds } : {}),
+          ...(refAudios.length ? { reference_audios: refAudios } : {}),
+          ...(lastFrameData ? { last_frame: lastFrameData } : {}),
+        }),
+      })
+      videoJob.value = created
+      videoStartedAt.value = Date.now()
+      videoElapsed.value = 0
+      mobileStudioPane.value = 'stage'
+      upsertJobHistory(created)
+      startPollingJob(created.id)
+    } catch (innerErr) {
+      releaseEphemeralMediaRefs(createdBlobRefs)
+      throw innerErr
+    }
   } catch (error: any) {
     showToast('error', error.message)
   } finally {

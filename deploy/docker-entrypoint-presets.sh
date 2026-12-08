@@ -201,7 +201,7 @@ BEGIN {
     print  "        proxy_buffering off;" >> conf
     print  "        proxy_request_buffering off;" >> conf
     print  "        proxy_cache off;" >> conf
-    print  "        client_max_body_size 140m;" >> conf
+    print  "        client_max_body_size 500m;" >> conf
     print  "        proxy_connect_timeout 30s;" >> conf
     print  "        proxy_send_timeout 600s;" >> conf
     print  "        proxy_read_timeout 600s;" >> conf

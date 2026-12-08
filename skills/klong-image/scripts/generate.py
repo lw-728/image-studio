@@ -61,7 +61,7 @@ QUALITY_OPTIONS = {
 }
 DEFAULT_OPENAI_MODEL = "gpt-image-2"
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-MAX_INPUT_BYTES = 20 * 1024 * 1024
+MAX_INPUT_BYTES = 30 * 1024 * 1024
 MAX_INPUT_IMAGES = 16
 USER_AGENT = "klong-studio-skill/1.0"
 DEFAULT_OUTPUT_DIR = Path(resolve_output_directory()["path"])
