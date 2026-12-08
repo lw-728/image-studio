@@ -114,7 +114,7 @@
 ### 4.5 品牌与对外信息
 
 - 标题与顶栏：`aikunAI生图工作台`；Agent 显示名：`aikunAI Agent`
-- 图标：`public/logo.png`（顶栏徽标、Agent 头像、触屏图标）+ `public/favicon.ico`，均为原始品牌素材
+- 图标：`public/logo.png`（透明底整只吉祥物 512，顶栏徽标 / Agent 头像 / 触屏图标）+ `public/favicon.ico`；不做裁圆、不套白底
 - 已移除版本号、GitHub 图标、设置里的「关于」页
 - 连接备注名不再从网关分组名自动填充（旧逻辑会把 `CodeX Pro` 之类内部代号暴露给客户）
 
