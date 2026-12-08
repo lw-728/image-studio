@@ -19,4 +19,6 @@ services:
       STUDIO_BASE_URL: "${STUDIO_BASE_URL:-https://api.aikun.chat}"
       # 未配置密钥时展示的预置模型清单，逗号分隔
       STUDIO_PRESET_MODELS: "${STUDIO_PRESET_MODELS:-}"
+      # 生图单张最长等待秒数，超时自动中断（30-1800）
+      STUDIO_IMAGE_TIMEOUT_SECONDS: "${STUDIO_IMAGE_TIMEOUT_SECONDS:-180}"
     restart: unless-stopped

@@ -12,6 +12,17 @@ as_bool() {
   esac
 }
 
+as_int() {
+  raw="$(printf '%s' "${1:-}" | tr -d '[:space:]')"
+  def="$2"
+  lo="$3"
+  hi="$4"
+  case "$raw" in
+    ''|*[!0-9]*) echo "$def" ;;
+    *) if [ "$raw" -ge "$lo" ] && [ "$raw" -le "$hi" ]; then echo "$raw"; else echo "$def"; fi ;;
+  esac
+}
+
 # 逗号分隔的模型清单 -> JSON 数组字符串
 as_json_array() {
   printf '%s' "${1:-}" \
@@ -28,6 +39,7 @@ HIDE_LOCAL_CLI="$(as_bool "${STUDIO_HIDE_LOCAL_CLI:-}")"
 LOCK_BASE="$(as_bool "${STUDIO_LOCK_BASE_URL:-}")"
 BASE_URL="${STUDIO_BASE_URL:-https://api.aikun.chat}"
 PRESET_MODELS="$(as_json_array "${STUDIO_PRESET_MODELS:-}")"
+IMAGE_TIMEOUT="$(as_int "${STUDIO_IMAGE_TIMEOUT_SECONDS:-180}" 180 30 1800)"
 
 cat > "$OUT_FILE" <<EOF
 /* 由容器启动脚本生成，请勿手改（改动会在容器重启时被覆盖） */
@@ -38,8 +50,9 @@ window.__IMAGE_STUDIO_CONFIG__ = {
   hideLocalCli: ${HIDE_LOCAL_CLI},
   lockBaseUrl: ${LOCK_BASE},
   baseUrl: "${BASE_URL}",
-  presetModels: [${PRESET_MODELS}]
+  presetModels: [${PRESET_MODELS}],
+  imageTimeoutSeconds: ${IMAGE_TIMEOUT}
 }
 EOF
 
-echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} hidePrompts=${HIDE_PROMPTS} hideLocalCli=${HIDE_LOCAL_CLI} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL} presetModels=[${PRESET_MODELS}]"
+echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} hidePrompts=${HIDE_PROMPTS} hideLocalCli=${HIDE_LOCAL_CLI} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL} presetModels=[${PRESET_MODELS}] imageTimeout=${IMAGE_TIMEOUT}s"

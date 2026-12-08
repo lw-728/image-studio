@@ -1,6 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb'
 import JSZip from 'jszip'
-import { studioConfig } from './runtimeConfig'
+import { studioConfig, imageTimeoutSeconds } from './runtimeConfig'
 import { mediaFetchUrl } from './mediaProxy'
 import {
   BUILTIN_VIDEO_SPECS,
@@ -662,6 +662,9 @@ class BrowserRuntime implements StudioRuntime {
   private presetsCache?: { fetched_at: number; items: HydratedPreset[] }
   private readonly objectUrls = new Map<string, string>()
   private readonly activeJobs = new Set<string>()
+  /** 每个任务在途请求的 AbortController，用于手动停止 */
+  private readonly jobControllers = new Map<string, Set<AbortController>>()
+  private readonly cancelledJobs = new Set<string>()
   private readonly agentAborters = new Map<string, AbortController>()
   private readonly pendingApprovals = new Map<string, { sessionId: string; resolve: (val: any) => void }>()
 
@@ -732,6 +735,8 @@ class BrowserRuntime implements StudioRuntime {
     if (method === 'POST' && url.pathname === '/api/gallery/action') return this.galleryAction(payload)
     if (method === 'GET' && url.pathname === '/api/jobs') return this.jobHistory(url.searchParams)
     if (method === 'POST' && url.pathname === '/api/jobs') return this.createJob(payload)
+    const jobCancelMatch = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)\/cancel$/)
+    if (method === 'POST' && jobCancelMatch) return this.cancelJob({ job_id: jobCancelMatch[1] })
     if (method === 'GET' && url.pathname === '/api/agent/sessions') return this.agentSessions()
     if (method === 'POST' && url.pathname === '/api/agent/chat') return this.agentChat(payload)
 
@@ -2880,6 +2885,7 @@ class BrowserRuntime implements StudioRuntime {
 
     const worker = async () => {
       while (cursor < total) {
+        if (this.cancelledJobs.has(jobId)) return
         const index = ++cursor
         const requestStarted = performance.now()
         try {
@@ -2934,6 +2940,20 @@ class BrowserRuntime implements StudioRuntime {
             output: name, id: imageId, created_at: stored.created_at,
           })
         } catch (error: any) {
+          // 手动停止或超时中断：不再累计为普通失败，直接收尾
+          if (this.cancelledJobs.has(jobId) || error?.name === 'AbortError') {
+            if (!images.length) {
+              failures.push({
+                index, status: 'failed', duration_seconds: Math.round((performance.now() - requestStarted) / 100) / 10,
+                error: this.cancelledJobs.has(jobId)
+                  ? '已手动停止'
+                  : `超过 ${Math.min(Number(payload.timeout || 0) || imageTimeoutSeconds, imageTimeoutSeconds)} 秒未返回结果，已自动中断`,
+                attempts: Number(error?.attempts || 1),
+              })
+            }
+            cursor = total
+            break
+          }
           failures.push({
             index, status: 'failed', duration_seconds: Math.round((performance.now() - requestStarted) / 100) / 10,
             error: String(error?.message || error).slice(0, 1000), attempts: Number(error?.attempts || 1),
@@ -2950,15 +2970,17 @@ class BrowserRuntime implements StudioRuntime {
     try {
       await Promise.all(Array.from({ length: Math.min(job.concurrency, total) }, () => worker()))
       const current = await this.db.get('jobs', jobId) as Record<string, any>
-      const status = failures.length ? 'failed' : 'completed'
+      const wasCancelled = this.cancelledJobs.has(jobId)
+      const status = wasCancelled ? 'cancelled' : (failures.length ? 'failed' : 'completed')
       const completedAt = nowIso()
       const completedBatch = { ...batch, status, completed_at: completedAt }
       current.status = status
       current.updated_at = completedAt
       current.completed_at = completedAt
-      current.error = failures.map((failure) => failure.error).join('; ').slice(0, 1000)
+      current.error = wasCancelled ? '已手动停止' : failures.map((failure) => failure.error).join('; ').slice(0, 1000)
       current.result = mergeGenerationBatch(previousResult, previousBatches, completedBatch, this.batchResult(job, images, failures, started), status)
       await this.db.put('jobs', current)
+      this.cancelledJobs.delete(jobId)
     } catch (error: any) {
       const current = await this.db.get('jobs', jobId) as Record<string, any>
       const completedAt = nowIso()
@@ -3011,8 +3033,14 @@ class BrowserRuntime implements StudioRuntime {
     const protocol = String(payload.protocol || (connection.m2a_protocol ? 'm2a' : imageModelProtocol(job.model) || 'openai'))
     const delivery = String(payload.delivery || 'auto').toLowerCase()
     const outputFormat = String(payload.output_format || 'auto').toLowerCase()
-    const timeoutMs = Math.max(120_000, Math.min(1_800_000, Number(payload.timeout || 600) * 1000))
+    // 生图等待上限：默认 180 秒（可由环境变量 STUDIO_IMAGE_TIMEOUT_SECONDS 调整）
+    const limitSec = Math.max(30, Math.min(1800, imageTimeoutSeconds))
+    const requestedSec = Number(payload.timeout || 0) || limitSec
+    const timeoutMs = Math.min(requestedSec, limitSec) * 1000
     const controller = new AbortController()
+    const jobKey = String(job.id || '')
+    if (this.cancelledJobs.has(jobKey)) throw Object.assign(new Error('已手动停止生图'), { cancelled: true })
+    this.trackController(jobKey, controller)
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
     try {
       const inputImages = Array.isArray(payload.input_images) ? payload.input_images as string[] : []
@@ -3166,7 +3194,47 @@ class BrowserRuntime implements StudioRuntime {
       throw error
     } finally {
       window.clearTimeout(timeout)
+      this.untrackController(jobKey, controller)
     }
+  }
+
+  private trackController(jobId: string, controller: AbortController) {
+    if (!jobId) return
+    const set = this.jobControllers.get(jobId) || new Set<AbortController>()
+    set.add(controller)
+    this.jobControllers.set(jobId, set)
+  }
+
+  private untrackController(jobId: string, controller: AbortController) {
+    const set = this.jobControllers.get(jobId)
+    if (!set) return
+    set.delete(controller)
+    if (!set.size) this.jobControllers.delete(jobId)
+  }
+
+  /** 手动停止某个任务：中断在途请求并标记为已取消 */
+  private async cancelJob(payload: Record<string, any>) {
+    const jobId = String(payload.job_id || payload.id || '')
+    if (!jobId) throw new Error('缺少任务 ID')
+    this.cancelledJobs.add(jobId)
+    const set = this.jobControllers.get(jobId)
+    if (set) {
+      for (const controller of set) controller.abort()
+      this.jobControllers.delete(jobId)
+    }
+    const job = await this.db.get('jobs', jobId) as Record<string, any> | undefined
+    if (job && ['queued', 'running'].includes(String(job.status))) {
+      job.status = 'cancelled'
+      job.error = '已手动停止'
+      job.updated_at = nowIso()
+      if (job.result?.batches?.length) {
+        const last = job.result.batches[job.result.batches.length - 1]
+        last.status = 'cancelled'
+      }
+      await this.db.put('jobs', job)
+    }
+    this.activeJobs.delete(jobId)
+    return { id: jobId, cancelled: true }
   }
 
   private browserSetupPrompts(): Record<string, string> {

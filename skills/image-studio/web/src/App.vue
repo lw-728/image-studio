@@ -1084,6 +1084,19 @@
                 }}
               </span>
             </button>
+
+            <button
+              v-if="isImageJobRunning"
+              type="button"
+              class="ka-btn"
+              style="margin-top: 8px; width: 100%"
+              :disabled="stoppingImageJob"
+              @click="stopImageJob"
+            >
+              <Icon v-if="stoppingImageJob" icon="lucide:loader-circle" class="spin" width="14" height="14" />
+              <Icon v-else icon="lucide:square" width="13" height="13" />
+              <span>{{ stoppingImageJob ? '正在停止…' : '停止生成' }}</span>
+            </button>
           </aside>
 
           <!-- Right Stage Card -->
@@ -3965,6 +3978,25 @@ const runningVideoJobs = computed<Job[]>(() => {
 const anyPresetJobRunning = computed<boolean>(() => (
   [...runningImageJobs.value, ...runningVideoJobs.value].some((j) => isJobUsingPreset(j))
 ))
+
+const stoppingImageJob = ref(false)
+
+async function stopImageJob() {
+  const jobId = String(job.value?.id || '')
+  if (!jobId || stoppingImageJob.value) return
+  stoppingImageJob.value = true
+  try {
+    await api(`/api/jobs/${jobId}/cancel`, { method: 'POST' })
+    const updated = await api(`/api/jobs/${jobId}`)
+    job.value = updated as Job
+    showToast('info', '已停止生成')
+    await loadBoardAssets()
+  } catch (error: any) {
+    showToast('error', error?.message || '停止失败')
+  } finally {
+    stoppingImageJob.value = false
+  }
+}
 
 const isImageJobRunning = computed(() => (
   Boolean(job.value && ['queued', 'running'].includes(String(job.value.status || '')))

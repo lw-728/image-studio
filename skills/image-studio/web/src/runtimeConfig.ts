@@ -17,6 +17,8 @@ export type StudioRuntimeConfig = {
   hideLocalCli?: boolean
   /** 未配置密钥时用于展示的平台预置模型清单 */
   presetModels?: string[]
+  /** 生图单张请求的最长等待秒数，超时自动中断（默认 180） */
+  imageTimeoutSeconds?: number
 }
 
 const truthy = (value: unknown): boolean =>
@@ -35,6 +37,10 @@ export const studioConfig = {
   presetModels: Array.isArray(injected.presetModels)
     ? injected.presetModels.map((m) => String(m || '').trim()).filter(Boolean)
     : [],
+  imageTimeoutSeconds: (() => {
+    const raw = Number(injected.imageTimeoutSeconds)
+    return Number.isFinite(raw) && raw >= 30 && raw <= 1800 ? Math.round(raw) : 180
+  })(),
 }
 
 /** 视频功能是否启用 */
@@ -47,3 +53,5 @@ export const promptGalleryEnabled = !studioConfig.hidePrompts
 export const localCliEnabled = !studioConfig.hideLocalCli
 /** 平台预置模型（未配置密钥时展示） */
 export const presetModels = studioConfig.presetModels
+/** 生图单张最长等待秒数 */
+export const imageTimeoutSeconds = studioConfig.imageTimeoutSeconds
