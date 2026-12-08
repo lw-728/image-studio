@@ -5430,12 +5430,17 @@ async function api(path: string, options: RequestInit = {}) {
 
 function syncSelectedModels() {
   if (!hasAnyReadyKey.value) {
-    agentModel.value = ''
+    // 还没配密钥：不清空，落到平台预置模型，保证用户能看到并选择具体模型
     agentConnectionId.value = ''
-    form.model = ''
     form.connection_id = ''
-    videoForm.model = ''
     videoForm.connection_id = ''
+    videoForm.model = ''
+    const presetChat = agentModelSelectOptions.value
+    const presetImage = imageModelSelectOptions.value
+    const preferredImage = presetImage.find((o) => o.label === 'gpt-image-2.6') || presetImage[0]
+    agentModel.value = presetChat.length ? String(presetChat[0].label || '') : ''
+    form.model = preferredImage ? String(preferredImage.label || '') : ''
+    if (form.model) normalizeModel()
     return
   }
 
