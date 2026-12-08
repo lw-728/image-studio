@@ -457,7 +457,7 @@
                                 <button type="button" class="ka-btn sm" @click="sendJobToImage(agentJobsById[jref.id])">
                                   <Icon icon="lucide:pencil" width="13" height="13" />精修改图
                                 </button>
-                                <button type="button" class="ka-btn sm" @click="sendJobToVideo(agentJobsById[jref.id])">
+                                <button v-if="videoEnabled" type="button" class="ka-btn sm" @click="sendJobToVideo(agentJobsById[jref.id])">
                                   <Icon icon="lucide:video" width="13" height="13" />一键转视频
                                 </button>
                                 <a
@@ -1251,6 +1251,7 @@
                             <span>参考图</span>
                           </button>
                           <button
+                            v-if="videoEnabled"
                             type="button"
                             class="ka-dock-btn"
                             title="以此图作为首帧生成视频"
@@ -1398,7 +1399,7 @@
                           <Icon icon="lucide:image-plus" width="13" height="13" />
                           <span>参考图</span>
                         </button>
-                        <button type="button" class="ka-dock-btn" title="以此图作为首帧生成视频" @click="sendAssetToVideo(img)">
+                        <button v-if="videoEnabled" type="button" class="ka-dock-btn" title="以此图作为首帧生成视频" @click="sendAssetToVideo(img)">
                           <Icon icon="lucide:clapperboard" width="13" height="13" />
                           <span>转视频</span>
                         </button>
@@ -2495,7 +2496,7 @@
                   <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.name }}</span>
                   <div v-if="item.media_type !== 'video'" style="display: flex; gap: 4px; flex-shrink: 0">
                     <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToImage(item)">改图</button>
-                    <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToVideo(item)">转视频</button>
+                    <button v-if="videoEnabled" type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToVideo(item)">转视频</button>
                   </div>
                   <span v-else class="ka-pill">MP4</span>
                 </div>
@@ -2691,7 +2692,7 @@
                     >
                       <Icon icon="lucide:plus" width="14" height="14" />追加参考
                     </button>
-                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToVideo(selectedImage)">
+                    <button v-if="videoEnabled" type="button" class="ka-btn" style="flex: 1" @click="sendAssetToVideo(selectedImage)">
                       <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
                     </button>
                     <button type="button" class="ka-btn" style="flex: 1" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
@@ -3023,6 +3024,7 @@ import {
   type SitePricingCatalog,
 } from './pricingEstimator'
 import { videoEnabled, promptUnlockEnabled, promptGalleryEnabled, localCliEnabled, presetModels } from './runtimeConfig'
+import { mediaFetchUrl, mediaProxyUrl } from './mediaProxy'
 
 type ToastTone = 'success' | 'info' | 'warning' | 'error'
 type ToastEntry = { id: string; type: ToastTone; message: string }
@@ -4399,7 +4401,8 @@ function tryCanvasImageBlob(url: string): Promise<Blob | null> {
       }
     }
     img.onerror = () => resolve(null)
-    img.src = url
+    // 外链图片需走同源代理，否则 canvas 被污染、toBlob 抛跨域错误
+    img.src = mediaProxyUrl(url)
   })
 }
 
@@ -4432,7 +4435,7 @@ async function downloadMediaFile(rawUrl: string, suggestedName?: string) {
   }
 
   try {
-    const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    const res = await fetch(mediaFetchUrl(url), { mode: 'cors', credentials: 'omit' })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const blob = await res.blob()
     const finalName = normalizeDownloadFilename(suggestedName, url, blob.type)
@@ -7102,7 +7105,7 @@ async function loadReferencesIntoForm(refs: Array<{ name?: string; url: string }
     const refItem = refs[idx]
     if (!refItem?.url) continue
     try {
-      const res = await fetch(String(refItem.url))
+      const res = await fetch(mediaFetchUrl(String(refItem.url)))
       if (!res.ok) continue
       const blob = await res.blob()
       if (!blob.size) continue
@@ -7214,7 +7217,7 @@ async function sendAssetToImage(
   const syncPrompt = opts.syncPrompt !== undefined ? opts.syncPrompt : !append
   if (!opts.keepPicker) imageAssetPickerOpen.value = false
   try {
-    const res = await fetch(String(asset.url))
+    const res = await fetch(mediaFetchUrl(String(asset.url)))
     const blob = await res.blob()
     const mime = blob.type && INPUT_IMAGE_TYPES.has(blob.type) ? blob.type : 'image/png'
     const file = new File([blob], String(asset.name || 'reference.png'), { type: mime })

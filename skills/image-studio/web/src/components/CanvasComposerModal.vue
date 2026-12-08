@@ -271,6 +271,7 @@
 
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
+import { mediaProxyUrl } from '../mediaProxy'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ProjectFolderItem } from './ProjectFolderPopover.vue'
 
@@ -418,7 +419,7 @@ function loadHtmlImage(url: string): Promise<HTMLImageElement> {
     if (/^https?:\/\//i.test(url)) img.crossOrigin = 'anonymous'
     img.onload = () => resolve(img)
     img.onerror = () => reject(new Error('图片加载失败'))
-    img.src = url
+    img.src = mediaProxyUrl(url)
   })
 }
 
