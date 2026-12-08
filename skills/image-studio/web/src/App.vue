@@ -738,7 +738,7 @@
                   >
                     @ 引用参考图
                   </button>
-                  <button type="button" class="ka-link" @click="switchView('prompts')">提示词集 ↗</button>
+                  <button v-if="promptGalleryEnabled" type="button" class="ka-link" @click="switchView('prompts')">提示词集 ↗</button>
                 </div>
               </div>
               <PromptMentionPopover
