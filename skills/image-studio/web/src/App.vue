@@ -4558,11 +4558,8 @@ function decodeScopedModel(raw: string | number): { connectionId: string; model:
 }
 
 function connectionGroupLabel(conn: ConnectionProfile): string {
-  const rawName = String(conn.name || '').trim()
-  if (rawName && !['默认连接', '默认密钥', '新连接', '未命名连接'].includes(rawName)) {
-    return rawName
-  }
-  return conn.detected_groups?.[0] || rawName || '默认分组'
+  // 只用用户自己起的名称，不回退到网关分组名（避免把 Codex Pro 之类内部代号暴露给客户）
+  return String(conn.name || '').trim() || '默认密钥'
 }
 
 function resolveScopedModelValue(connectionId: string, model: string, options: SelectOption[]): string {

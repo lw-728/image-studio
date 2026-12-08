@@ -1046,11 +1046,6 @@ class BrowserRuntime implements StudioRuntime {
     const stored = (await this.db.getAll('connections') as StoredConnection[])
       .sort((left, right) => left.created_at.localeCompare(right.created_at))
 
-    const usedNames = new Set<string>(
-      stored
-        .map((c) => String(c.name || '').trim())
-        .filter((n) => n && !/^(默认密钥|默认连接|密钥\s*\d+)$/.test(n)),
-    )
     for (const rec of stored) {
       const allIds = [...(rec.all_models || []), ...(rec.models || []), ...(rec.video_models || []), ...(rec.chat_models || [])]
       if (!allIds.length) continue
@@ -1059,21 +1054,6 @@ class BrowserRuntime implements StudioRuntime {
       if (inferred.length && !(rec.detected_groups?.length)) {
         rec.detected_groups = inferred
         dirty = true
-      }
-      const trimmedName = String(rec.name || '').trim()
-      if (inferred[0] && /^(默认密钥|默认连接|密钥\s*\d+)$/.test(trimmedName)) {
-        const baseGroup = inferred[0]
-        let candidate = baseGroup
-        let seq = 2
-        while (usedNames.has(candidate)) {
-          candidate = `${baseGroup} ${seq}`
-          seq += 1
-        }
-        rec.name = candidate
-        usedNames.add(candidate)
-        dirty = true
-      } else if (trimmedName) {
-        usedNames.add(trimmedName)
       }
       if (dirty) {
         await this.db.put('connections', rec)
