@@ -1,6 +1,7 @@
 import { openDB, type IDBPDatabase } from 'idb'
 import JSZip from 'jszip'
 import { studioConfig } from './runtimeConfig'
+import { mediaFetchUrl } from './mediaProxy'
 import {
   BUILTIN_VIDEO_SPECS,
   classifyModelKind,
@@ -3117,10 +3118,10 @@ class BrowserRuntime implements StudioRuntime {
       }
       const imageUrl = httpUrl(item.url)
       if (imageUrl) {
-        // URL 交付：不再下载图片、不做 base64 转换，只记录远端地址，省内存也省 CPU
-        if (delivery === 'url') return { blob: new Blob([]), protocol, remoteUrl: imageUrl }
         try {
-          const imageResponse = await fetch(imageUrl, { credentials: 'omit', signal: controller.signal })
+          // 跟随上游返回的 URL：在客户浏览器本地拉取一次并转成 blob（等价于 base64 存本地），
+          // 走同源代理以避开图片 CDN 未开放 CORS 的限制；服务器只做转发，不落盘
+          const imageResponse = await fetch(mediaFetchUrl(imageUrl), { credentials: 'omit', signal: controller.signal })
           if (!imageResponse.ok) throw await this.generationError(imageResponse)
           return { blob: await imageResponse.blob(), protocol, remoteUrl: imageUrl }
         } catch (dlErr: any) {

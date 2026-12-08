@@ -1057,15 +1057,13 @@
             </div>
 
             <div class="ka-field">
-              <div class="ka-label"><span>响应交付方式</span></div>
-              <SegmentedTabs
-                v-model="form.delivery"
-                :options="geminiDeliveryOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="交付模式"
-              />
+              <div class="ka-label">
+                <span>响应交付方式</span>
+                <span class="ka-pill">跟随上游返回</span>
+              </div>
+              <small style="color: var(--st-text-3); font-size: 11.5px">
+                上游返回图片地址时，由浏览器在本地拉取并转存；返回 Base64 时直接保存。
+              </small>
             </div>
 
             <button
@@ -3271,11 +3269,6 @@ const outputFormatOptions = computed<SelectOption[]>(() => {
   }
   return base
 })
-const geminiDeliveryOptions: TabOption<string>[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'url', label: 'URL' },
-  { value: 'b64', label: 'Base64' },
-]
 const gallerySortOptions: SelectOption[] = [
   { value: 'created_desc', label: '最新创建' },
   { value: 'created_asc', label: '最早创建' },
@@ -3366,7 +3359,7 @@ const form = reactive<any>({
   aspect_ratio: '1:1',
   image_size: '1K',
   quality: 'auto',
-  delivery: 'url',
+  delivery: 'auto',
   output_format: 'auto',
   frame_count: '',
   frame_duration_ms: '',
