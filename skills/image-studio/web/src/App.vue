@@ -56,6 +56,7 @@
         </button>
 
         <button
+          v-if="localCliEnabled"
           type="button"
           class="ka-nav-link"
           :title="runtimeMode === 'local' ? '本地智能体连接与一键复制 AI 配置文案' : '了解本机 CLI 联动与一键挂载 Skill'"
@@ -2993,6 +2994,7 @@ import {
   updateDynamicModelCatalog,
   videoModelSpec,
   type CatalogModelEntry,
+  classifyModelKind,
 } from './imageModels'
 import {
   IMAGE_RATIOS,
@@ -3020,7 +3022,7 @@ import {
   type CostEstimateResult,
   type SitePricingCatalog,
 } from './pricingEstimator'
-import { videoEnabled, promptUnlockEnabled } from './runtimeConfig'
+import { videoEnabled, promptUnlockEnabled, promptGalleryEnabled, localCliEnabled, presetModels } from './runtimeConfig'
 
 type ToastTone = 'success' | 'info' | 'warning' | 'error'
 type ToastEntry = { id: string; type: ToastTone; message: string }
@@ -3201,7 +3203,7 @@ const headerNavOptions = computed<TabOption<WorkspaceView>[]>(() => [
   { value: 'agent', label: 'Agent', icon: 'lucide:sparkles' },
   { value: 'create', label: '图片', icon: 'lucide:image' },
   ...(videoEnabled ? [{ value: 'video' as WorkspaceView, label: '视频', icon: 'lucide:clapperboard' }] : []),
-  { value: 'prompts', label: '提示词集', icon: 'lucide:book-open' },
+  ...(promptGalleryEnabled ? [{ value: 'prompts' as WorkspaceView, label: '提示词集', icon: 'lucide:book-open' }] : []),
   { value: 'gallery', label: '作品归档', icon: 'lucide:layers' },
 ])
 
@@ -3209,7 +3211,7 @@ const mobileNavItems = computed<Array<{ value: WorkspaceView; shortLabel: string
   { value: 'agent', shortLabel: 'Agent', icon: 'lucide:sparkles' },
   { value: 'create', shortLabel: '图片', icon: 'lucide:image' },
   ...(videoEnabled ? [{ value: 'video' as WorkspaceView, shortLabel: '视频', icon: 'lucide:clapperboard' }] : []),
-  { value: 'prompts', shortLabel: '提示词', icon: 'lucide:book-open' },
+  ...(promptGalleryEnabled ? [{ value: 'prompts' as WorkspaceView, shortLabel: '提示词', icon: 'lucide:book-open' }] : []),
   { value: 'gallery', shortLabel: '归档', icon: 'lucide:layers' },
 ])
 
@@ -4581,6 +4583,17 @@ function resolveScopedModelValue(connectionId: string, model: string, options: S
 
 function buildGroupedModelOptions(kind: 'image' | 'video' | 'chat'): SelectOption[] {
   const items: SelectOption[] = []
+  // 还没配置密钥时，展示平台预置模型清单，让用户先看到能选什么
+  if (!readyConnections.value.length && presetModels.length) {
+    const seenPreset = new Set<string>()
+    for (const model of presetModels) {
+      if (seenPreset.has(model)) continue
+      if (classifyModelKind(model) !== kind) continue
+      seenPreset.add(model)
+      items.push({ value: model, label: model, group: '平台预置' })
+    }
+    return items
+  }
   for (const conn of readyConnections.value) {
     const groupLabel = connectionGroupLabel(conn)
     let models: string[] = []
@@ -4850,7 +4863,7 @@ async function refreshAllCliRuntimes() {
     probingCliRuntimes.value = true
     const data = await api('/api/agent/runtimes?refresh=1')
     if (Array.isArray(data?.runtimes)) {
-      agentRuntimes.value = data.runtimes
+      agentRuntimes.value = localCliEnabled ? data.runtimes : (data.runtimes || []).filter((r: AgentRuntimeInfo) => r.id === 'api')
       if (data.setup_prompts && typeof data.setup_prompts === 'object') {
         Object.assign(agentSetupPrompts, data.setup_prompts)
       }
@@ -4876,7 +4889,7 @@ async function saveAndDetectCliEngine() {
       body: JSON.stringify({ [target.id]: cliCustomPathDraft.value.trim() }),
     })
     if (Array.isArray(data?.runtimes)) {
-      agentRuntimes.value = data.runtimes
+      agentRuntimes.value = localCliEnabled ? data.runtimes : (data.runtimes || []).filter((r: AgentRuntimeInfo) => r.id === 'api')
       if (data.setup_prompts && typeof data.setup_prompts === 'object') {
         Object.assign(agentSetupPrompts, data.setup_prompts)
       }
@@ -4909,7 +4922,7 @@ async function installAndConnectCliEngine() {
       body: JSON.stringify({ engine: target.id }),
     })
     if (Array.isArray(data?.runtimes)) {
-      agentRuntimes.value = data.runtimes
+      agentRuntimes.value = localCliEnabled ? data.runtimes : (data.runtimes || []).filter((r: AgentRuntimeInfo) => r.id === 'api')
       if (data.setup_prompts && typeof data.setup_prompts === 'object') {
         Object.assign(agentSetupPrompts, data.setup_prompts)
       }
@@ -7240,7 +7253,7 @@ async function loadAgentSessions() {
       Object.assign(agentSetupPrompts, data.setup_prompts)
     }
     if (Array.isArray(data.runtimes) && data.runtimes.length) {
-      agentRuntimes.value = data.runtimes
+      agentRuntimes.value = localCliEnabled ? data.runtimes : (data.runtimes || []).filter((r: AgentRuntimeInfo) => r.id === 'api')
       try {
         const savedEngine = window.localStorage.getItem(agentEngineStorageKey) || ''
         if (['codex', 'claude', 'agy'].includes(savedEngine)) {
@@ -8110,6 +8123,7 @@ async function downloadGalleryArchive() {
 async function switchView(view: WorkspaceView) {
   // 视频功能被关闭时，任何指向视频页的跳转都退回图片页
   if (view === 'video' && !videoEnabled) view = 'create'
+  if (view === 'prompts' && !promptGalleryEnabled) view = 'create'
   activeView.value = view
   if (view === 'create' || view === 'video') void loadJobHistory(true)
   if (view === 'agent' || view === 'create' || view === 'video') void loadBoardAssets()

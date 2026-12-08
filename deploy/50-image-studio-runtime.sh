@@ -12,19 +12,34 @@ as_bool() {
   esac
 }
 
+# 逗号分隔的模型清单 -> JSON 数组字符串
+as_json_array() {
+  printf '%s' "${1:-}" \
+    | sed 's/,/\n/g; s/，/\n/g' \
+    | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+    | grep -v '^$' \
+    | awk '{ gsub(/"/, ""); printf "%s\"%s\"", sep, $0; sep = ", " }'
+}
+
 HIDE_VIDEO="$(as_bool "${STUDIO_HIDE_VIDEO:-}")"
 HIDE_UNLOCK="$(as_bool "${STUDIO_HIDE_PROMPT_UNLOCK:-}")"
+HIDE_PROMPTS="$(as_bool "${STUDIO_HIDE_PROMPTS:-}")"
+HIDE_LOCAL_CLI="$(as_bool "${STUDIO_HIDE_LOCAL_CLI:-}")"
 LOCK_BASE="$(as_bool "${STUDIO_LOCK_BASE_URL:-}")"
 BASE_URL="${STUDIO_BASE_URL:-https://api.aikun.chat}"
+PRESET_MODELS="$(as_json_array "${STUDIO_PRESET_MODELS:-}")"
 
 cat > "$OUT_FILE" <<EOF
 /* 由容器启动脚本生成，请勿手改（改动会在容器重启时被覆盖） */
 window.__IMAGE_STUDIO_CONFIG__ = {
   hideVideo: ${HIDE_VIDEO},
   hidePromptUnlock: ${HIDE_UNLOCK},
+  hidePrompts: ${HIDE_PROMPTS},
+  hideLocalCli: ${HIDE_LOCAL_CLI},
   lockBaseUrl: ${LOCK_BASE},
-  baseUrl: "${BASE_URL}"
+  baseUrl: "${BASE_URL}",
+  presetModels: [${PRESET_MODELS}]
 }
 EOF
 
-echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL}"
+echo "[image-studio] runtime-config: hideVideo=${HIDE_VIDEO} hidePromptUnlock=${HIDE_UNLOCK} hidePrompts=${HIDE_PROMPTS} hideLocalCli=${HIDE_LOCAL_CLI} lockBaseUrl=${LOCK_BASE} baseUrl=${BASE_URL} presetModels=[${PRESET_MODELS}]"

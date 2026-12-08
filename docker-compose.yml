@@ -10,7 +10,13 @@ services:
       STUDIO_HIDE_VIDEO: "${STUDIO_HIDE_VIDEO:-false}"
       # 隐藏「解锁完整提示词」入口
       STUDIO_HIDE_PROMPT_UNLOCK: "${STUDIO_HIDE_PROMPT_UNLOCK:-false}"
+      # 隐藏「提示词集」页面
+      STUDIO_HIDE_PROMPTS: "${STUDIO_HIDE_PROMPTS:-false}"
+      # 隐藏本地 CLI 联动（Codex / Claude Code / Antigravity）
+      STUDIO_HIDE_LOCAL_CLI: "${STUDIO_HIDE_LOCAL_CLI:-false}"
       # 锁定网关地址（用户不可修改）
       STUDIO_LOCK_BASE_URL: "${STUDIO_LOCK_BASE_URL:-false}"
       STUDIO_BASE_URL: "${STUDIO_BASE_URL:-https://api.aikun.chat}"
+      # 未配置密钥时展示的预置模型清单，逗号分隔
+      STUDIO_PRESET_MODELS: "${STUDIO_PRESET_MODELS:-}"
     restart: unless-stopped

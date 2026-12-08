@@ -11,6 +11,12 @@ export type StudioRuntimeConfig = {
   lockBaseUrl?: boolean
   /** 锁定时强制使用的网关地址 */
   baseUrl?: string
+  /** 隐藏「提示词集」页面 */
+  hidePrompts?: boolean
+  /** 隐藏本地 CLI 联动（Codex / Claude Code / Antigravity） */
+  hideLocalCli?: boolean
+  /** 未配置密钥时用于展示的平台预置模型清单 */
+  presetModels?: string[]
 }
 
 const truthy = (value: unknown): boolean =>
@@ -24,9 +30,20 @@ export const studioConfig = {
   hidePromptUnlock: truthy(injected.hidePromptUnlock),
   lockBaseUrl: truthy(injected.lockBaseUrl),
   baseUrl: String(injected.baseUrl || '').trim().replace(/\/+$/, ''),
+  hidePrompts: truthy(injected.hidePrompts),
+  hideLocalCli: truthy(injected.hideLocalCli),
+  presetModels: Array.isArray(injected.presetModels)
+    ? injected.presetModels.map((m) => String(m || '').trim()).filter(Boolean)
+    : [],
 }
 
 /** 视频功能是否启用 */
 export const videoEnabled = !studioConfig.hideVideo
 /** 提示词解锁入口是否启用 */
 export const promptUnlockEnabled = !studioConfig.hidePromptUnlock
+/** 提示词集页面是否显示 */
+export const promptGalleryEnabled = !studioConfig.hidePrompts
+/** 本地 CLI 联动是否显示 */
+export const localCliEnabled = !studioConfig.hideLocalCli
+/** 平台预置模型（未配置密钥时展示） */
+export const presetModels = studioConfig.presetModels

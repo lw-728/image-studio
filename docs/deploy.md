@@ -48,8 +48,11 @@ cd /opt/image-studio && sudo docker compose stop
 ```ini
 STUDIO_HIDE_VIDEO=true
 STUDIO_HIDE_PROMPT_UNLOCK=true
+STUDIO_HIDE_PROMPTS=true
+STUDIO_HIDE_LOCAL_CLI=true
 STUDIO_LOCK_BASE_URL=true
 STUDIO_BASE_URL=https://api.aikun.chat
+STUDIO_PRESET_MODELS=auto,gpt-5.6-sol,gpt-6,gpt-6-astra,gpt-6-sol,gpt-6.1-sol,gpt-6.2-astra,gpt-6.2-sol,gpt-image-2,gpt-image-2.5,gpt-image-2.6,gpt-image-2.6-flare,gpt-image-2.6-sunburst
 ```
 
 ## 校验
