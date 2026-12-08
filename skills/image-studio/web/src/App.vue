@@ -5856,7 +5856,7 @@ async function saveConnection() {
       testedDetectedGroups.value = Array.from(new Set((result.detected_groups || []).map(String).filter(Boolean)))
     }
 
-    const personalCount = connections.value.filter((c) => !c.readonly).length
+    const personalCount = connections.value.filter((c) => !c.readonly && c.id !== editingConnectionId.value).length
     const finalName = connectionForm.name.trim()
       || (personalCount ? `密钥 ${personalCount + 1}` : '默认密钥')
     const finalDefaultModel = testedModels.value[0]
