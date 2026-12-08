@@ -3198,7 +3198,7 @@ class BrowserRuntime implements StudioRuntime {
     return [
       {
         id: 'api',
-        name: 'image-studio Agent',
+        name: 'aikunAI Agent',
         badge: '云端内置',
         available: true,
         description: '直连对话模型，支持深度思考、网页读取、词库检索与创作工具调度',
@@ -3634,7 +3634,7 @@ class BrowserRuntime implements StudioRuntime {
         {
           role: 'system',
           content: (
-            '你是「image-studio Agent」，image-studio内置的多模态创作助手，可自然解答问题、读取网页、检索提示词库，并在用户需要时调用 generate_image 出图、调用 generate_video 出视频。\n'
+            '你是「aikunAI Agent」，image-studio内置的多模态创作助手，可自然解答问题、读取网页、检索提示词库，并在用户需要时调用 generate_image 出图、调用 generate_video 出视频。\n'
             + '重要规则：\n'
             + '1. 当用户需要生成多张图片（如 2 张、4 张）时，通过 generate_image 的 count 参数控制并发生成张数；此时 prompt 只描述单张独立画面的主体与构图，切勿在 prompt 内写“生成4张图/四宫格拼图”（除非用户明确要求单张多宫格拼图）。\n'
             + '2. gpt-image-2.6 原生支持 output_format="svg"（矢量图）与 output_format="gif"（多帧循环动图）；若用户同时要求 SVG 和 GIF 两种格式，请分别发起两次独立的 generate_image 调用。普通问答请用清晰简洁的 Markdown 排版。'

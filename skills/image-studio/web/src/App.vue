@@ -180,7 +180,7 @@
               <div class="ka-agent-column">
                 <!-- Empty State (Vertically Centered) -->
                 <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
-                  <img src="/logo.png" alt="image-studio Agent" class="ka-hero-avatar" />
+                  <img src="/logo.png" alt="aikunAI Agent" class="ka-hero-avatar" />
                   <h1>{{ agentDisplayName(agentEngine) }}</h1>
                   <p>
                     {{
@@ -209,10 +209,10 @@
                       <div class="ka-user-bubble">{{ msg.content }}</div>
                     </div>
 
-                    <!-- Assistant Message (Left-Aligned image-studio Agent Block) -->
+                    <!-- Assistant Message (Left-Aligned aikunAI Agent Block) -->
                     <div v-else class="ka-msg-row is-assistant">
                       <div class="ka-agent-avatar">
-                        <img src="/logo.png" alt="image-studio Agent" />
+                        <img src="/logo.png" alt="aikunAI Agent" />
                       </div>
 
                       <div class="ka-agent-body">
@@ -3217,7 +3217,7 @@ const mobileNavItems = computed<Array<{ value: WorkspaceView; shortLabel: string
 
 const mobileHeaderTitle = computed(() => {
   if (activeView.value === 'agent') {
-    return activeAgentSession.value?.title || 'image-studio Agent'
+    return activeAgentSession.value?.title || 'aikunAI Agent'
   }
   if (activeView.value === 'create') return '图片创作'
   if (activeView.value === 'video') return '视频创作'
@@ -3330,7 +3330,7 @@ const agentEffortStorageKey = 'klong-studio-agent-effort-v1'
 const agentSessions = ref<Array<Record<string, any>>>([])
 const activeAgentSession = ref<Record<string, any> | null>(null)
 const agentRuntimes = ref<AgentRuntimeInfo[]>([
-  { id: 'api', name: 'image-studio Agent', badge: '内置联网', available: true, description: '内置多模态与联网检索助手' },
+  { id: 'api', name: 'aikunAI Agent', badge: '内置联网', available: true, description: '内置多模态与联网检索助手' },
 ])
 const agentEngine = ref<AgentEngineId>('api')
 const cliAgentModel = ref('')
@@ -4739,7 +4739,7 @@ function agentDisplayName(engineRaw?: string): string {
   if (id === 'codex') return 'Codex'
   if (id === 'claude') return 'Claude Code'
   if (id === 'agy') return 'Antigravity'
-  return 'image-studio Agent'
+  return 'aikunAI Agent'
 }
 
 function cleanMsgModelLabel(rawModel?: string): string {

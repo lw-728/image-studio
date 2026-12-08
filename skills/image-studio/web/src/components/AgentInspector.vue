@@ -557,7 +557,7 @@
       <div v-else class="ka-inspector-empty">
         <Icon icon="lucide:activity" width="22" height="22" />
         <strong>暂无工具调用</strong>
-        <p>当image-studio Agent 调度创作或作品检索工具时，此处将实时展示完整执行链路。</p>
+        <p>当 aikunAI Agent 调度创作或作品检索工具时，此处将实时展示完整执行链路。</p>
       </div>
     </div>
   </aside>
