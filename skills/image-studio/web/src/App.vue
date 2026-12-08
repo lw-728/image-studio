@@ -15,7 +15,7 @@
 
         <button type="button" class="ka-brand-home" @click="switchView('agent')">
           <span class="ka-dino-badge">
-            <img src="/logo-badge.png" alt="aikunAI" />
+            <img src="/logo.png" alt="aikunAI" />
           </span>
           <span class="ka-brand-title">aikunAI生图工作台</span>
           <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
@@ -180,7 +180,7 @@
               <div class="ka-agent-column">
                 <!-- Empty State (Vertically Centered) -->
                 <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
-                  <img src="/logo-mark.png" alt="aikunAI Agent" class="ka-hero-avatar" />
+                  <img src="/logo.png" alt="aikunAI Agent" class="ka-hero-avatar" />
                   <h1>{{ agentDisplayName(agentEngine) }}</h1>
                   <p>
                     {{
@@ -212,7 +212,7 @@
                     <!-- Assistant Message (Left-Aligned aikunAI Agent Block) -->
                     <div v-else class="ka-msg-row is-assistant">
                       <div class="ka-agent-avatar">
-                        <img src="/logo-mark.png" alt="aikunAI Agent" />
+                        <img src="/logo.png" alt="aikunAI Agent" />
                       </div>
 
                       <div class="ka-agent-body">
